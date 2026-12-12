@@ -84,8 +84,10 @@ depends on a kernel module, this builds the kernel first; that is why `build.sh`
 the published packages `0.1.0-r1` were built from, in a checkout of the tag - so a binary built
 the same way is byte-identical to the one the packages carry. The sources differ from the tree
 of the first publication of `0.1.0` in import paths, license headers and the data of the tests
-only, nothing that changes what the program does: function by function, the machine code of
-amd64, arm64 and mipsle was compared with the first publication's.
+only, nothing that changes what the program does: function by function, the instructions of
+amd64, arm64 and mipsle are those of the first publication's binary (compared with the
+addresses in the instructions set aside; the file itself is not byte-identical, as the module
+path it records is longer).
 
 ## Security
 
