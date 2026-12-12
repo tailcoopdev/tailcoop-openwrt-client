@@ -81,8 +81,16 @@ depends on a kernel module, this builds the kernel first; that is why `build.sh`
 ## Tags
 
 `vX.Y.Z` is the source of package version `X.Y.Z`. The client sources at `v0.1.0` are the ones
-the published packages `0.1.0-r1` were built from; they differ from the build tree of those
-packages in import paths and license headers only.
+the published packages `0.1.0-r1` were built from; they differ from the tree those packages
+were built in only in import paths, license headers and the data of the tests - nothing that
+changes what the program does.
+
+A package rebuilt from the tag is not byte-identical to the published one, though. The binary
+records the module path of the repository it was built from (and, from a checkout, the
+revision); the init script carries its license header; and the package metadata records the
+license and the maintainer, which the packaging scripts did not write when `0.1.0` was
+packaged. The program code is the same: function by function, the machine code of amd64, arm64
+and mipsle was compared.
 
 ## Security
 

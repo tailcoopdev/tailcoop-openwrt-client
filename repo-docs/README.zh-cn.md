@@ -97,7 +97,9 @@ LICENSE                 客户端的许可证（GNU 通用公共许可证第 2 �
 
 包里的客户端是自由软件，源码发布在
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client)：
-版本 `0.1.0` 对应其中的标签 `v0.1.0`；这里的包就是用该仓库的构建脚本和打包配方制作的。
+版本 `0.1.0` 的源码即其中的标签 `v0.1.0`，包里的客户端二进制就是由这份源码构建的。这里的包
+是用该仓库打包脚本的较早版本制作的；用标签处的脚本重新打包，包的元数据里还会记录许可证与
+维护者。
 
 - `tailcoop`（客户端、守护进程、OpenWrt 集成）：GNU 通用公共许可证第 2 版，许可证原文即本仓库的
   [`LICENSE`](LICENSE)。

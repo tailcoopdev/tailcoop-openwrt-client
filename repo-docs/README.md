@@ -104,9 +104,11 @@ an architecture is exactly the file whose checksum `BUILD-INFO.txt` lists.
 ## Source code and license
 
 The client in these packages is free software. Its source code is published at
-[tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client):
-the sources of version `0.1.0` are the tag `v0.1.0` there, and the build scripts and package
-recipes of that repository are the ones these packages were made with.
+[tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client);
+the tag `v0.1.0` there holds the source of version `0.1.0`, which is what the client binary in
+these packages was built from. These packages were assembled with an earlier revision of that
+repository's packaging scripts: a package rebuilt from the tag also records the license and the
+maintainer in its metadata.
 
 - `tailcoop` (client, daemon, OpenWrt integration): GNU General Public License, version 2. The
   license text is [`LICENSE`](LICENSE) in this repository.

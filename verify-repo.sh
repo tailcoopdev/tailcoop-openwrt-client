@@ -134,17 +134,22 @@ official_feeds() { # official_feeds <container> [archive]: from archive.openwrt.
 	if [ "${2:-}" = archive ] || [ "$(ctr "$1" 'opkg update 2>&1 | grep -c "Failed to download"' | tail -n 1)" != "0" ]; then
 		ctr "$1" "sed -i 's|https://downloads.openwrt.org/|https://archive.openwrt.org/|' /etc/opkg/distfeeds.conf"
 	fi
-	# A list that fails now and then inside Docker ("wget returned 4") is fetched again by the next
-	# update: a repeated update is harmless, a missing list is not.
-	attempt=0
-	while [ "$(ctr "$1" 'opkg update 2>&1 | grep -c "Failed to download"' | tail -n 1)" != "0" ]; do
-		attempt=$((attempt + 1))
-		[ "$attempt" -lt 4 ] || break
-		echo "note: an official list did not download (attempt $attempt), updating again"
+	# A list that fails now and then inside Docker ("wget returned 4", "Failed to send request:
+	# Operation not permitted") is fetched again by the next update: a repeated update is
+	# harmless, a missing list is not. The verdict is part of that: as one more separate update
+	# it now and then condemned feeds that are reachable.
+	try=0
+	while :; do
+		verdict=$(ctr "$1" 'opkg update 2>&1 | grep -q "Failed to download" && echo FAILED || echo reachable')
+		if [ "$verdict" = "reachable" ]; then break; fi
+		try=$((try + 1))
+		if [ "$try" -ge 4 ]; then break; fi
+		echo "note: an official list did not download (attempt $try), updating again"
 		sleep 3
 	done
-	expect_in "$1" "official feeds reachable (kmod-tun and ip-full come from there)${2:+, archive.openwrt.org}" "reachable" -- \
-		'opkg update 2>&1 | grep -q "Failed to download" && echo FAILED || echo reachable'
+	label="official feeds reachable (kmod-tun and ip-full come from there)${2:+, archive.openwrt.org}"
+	if [ "$verdict" != "reachable" ]; then fail "$label: expected 'reachable' in: $verdict"; fi
+	echo "ok: $label"
 }
 
 # One opkg generation: the list's signature decides whether the feed exists for opkg at all.
