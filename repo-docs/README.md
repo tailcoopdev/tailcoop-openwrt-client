@@ -83,8 +83,20 @@ apk update && apk upgrade                      # 25.12 and later
 opkg update && opkg upgrade tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 23.05 / 24.10
 
 apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop                      # 25.12 and later
-opkg remove luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop                  # 23.05 / 24.10
+opkg remove luci-i18n-tailcoop-zh-cn luci-app-tailcoop && opkg remove tailcoop   # 23.05 / 24.10
 ```
+
+The packages of `0.1.0` were published again on 2026-12-12 under the same version: their
+metadata now names the current maintainer and the source repository, and the init script carries
+its license header. The program is the same. `upgrade` does not replace an installation of the
+first publication, because the version is the same; to replace it:
+
+```sh
+apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 25.12 and later
+opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn                                   # 23.05 / 24.10
+```
+
+The account and the keys (`/etc/tailcoop/`) do not belong to the packages and stay.
 
 ## What is in this repository
 
@@ -98,17 +110,17 @@ BUILD-INFO.txt          version, build time, client binary checksum per architec
 LICENSE                 license of the client (GNU General Public License, version 2)
 ```
 
-Each release of this repository is tagged (`v<version>`). The client binary inside the package of
-an architecture is exactly the file whose checksum `BUILD-INFO.txt` lists.
+Each release is tagged (`v<version>`) when it is first published. The client binary inside the
+package of an architecture is exactly the file whose checksum `BUILD-INFO.txt` lists.
 
 ## Source code and license
 
 The client in these packages is free software. Its source code is published at
-[tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client);
-the tag `v0.1.0` there holds the source of version `0.1.0`, which is what the client binary in
-these packages was built from. These packages were assembled with an earlier revision of that
-repository's packaging scripts: a package rebuilt from the tag also records the license and the
-maintainer in its metadata.
+[tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client):
+the tag `v0.1.0` there holds the source of version `0.1.0`, and the packages here were built and
+packaged with the scripts of that tag. (The tag `v0.1.0` of this repository keeps the first
+publication of `0.1.0`, made with an earlier revision of those scripts: its metadata names the
+earlier maintainer and a repository address that no longer exists.)
 
 - `tailcoop` (client, daemon, OpenWrt integration): GNU General Public License, version 2. The
   license text is [`LICENSE`](LICENSE) in this repository.

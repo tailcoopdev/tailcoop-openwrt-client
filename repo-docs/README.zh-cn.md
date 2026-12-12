@@ -75,8 +75,19 @@ apk update && apk upgrade                      # 25.12 及以上
 opkg update && opkg upgrade tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 23.05 / 24.10
 
 apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop                      # 25.12 及以上
-opkg remove luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop                  # 23.05 / 24.10
+opkg remove luci-i18n-tailcoop-zh-cn luci-app-tailcoop && opkg remove tailcoop   # 23.05 / 24.10
 ```
+
+`0.1.0` 的包在 2026-12-12 以相同的版本号重新发布过：包元数据改为现在的维护者和源码仓库地址，
+init 脚本带上许可证头，程序本身没有变化。版本号相同，`upgrade` 不会替换首次发布的那次安装；
+要替换的话：
+
+```sh
+apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 25.12 及以上
+opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn                                   # 23.05 / 24.10
+```
+
+账号与密钥（`/etc/tailcoop/`）不属于任何包，会保留。
 
 ## 仓库内容
 
@@ -90,16 +101,16 @@ BUILD-INFO.txt          版本、构建时间、各架构客户端二进制的�
 LICENSE                 客户端的许可证（GNU 通用公共许可证第 2 版）
 ```
 
-每个版本都有一个 git 标签（`v<版本>`）。某架构安装包里的客户端二进制，就是
+每个版本首次发布时打一个 git 标签（`v<版本>`）。某架构安装包里的客户端二进制，就是
 `BUILD-INFO.txt` 中列出的那个文件（校验和一致）。
 
 ## 源码与许可证
 
 包里的客户端是自由软件，源码发布在
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client)：
-版本 `0.1.0` 的源码即其中的标签 `v0.1.0`，包里的客户端二进制就是由这份源码构建的。这里的包
-是用该仓库打包脚本的较早版本制作的；用标签处的脚本重新打包，包的元数据里还会记录许可证与
-维护者。
+版本 `0.1.0` 的源码即其中的标签 `v0.1.0`，这里的包就是用该标签的脚本由这份源码构建、打包的。
+（本仓库的标签 `v0.1.0` 保留的是 0.1.0 的首次发布，当时用的是这些脚本的较早版本：包的元数据
+里是旧的维护者和一个已不存在的仓库地址。）
 
 - `tailcoop`（客户端、守护进程、OpenWrt 集成）：GNU 通用公共许可证第 2 版，许可证原文即本仓库的
   [`LICENSE`](LICENSE)。
