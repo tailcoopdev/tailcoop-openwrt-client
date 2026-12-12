@@ -88,8 +88,10 @@ opkg remove luci-i18n-tailcoop-zh-cn luci-app-tailcoop && opkg remove tailcoop  
 
 The packages of `0.1.0` were published again on 2026-12-12 under the same version: their
 metadata now names the current maintainer and the source repository, and the init script carries
-its license header. The program is the same. `upgrade` does not replace an installation of the
-first publication, because the version is the same; to replace it:
+its license header. The program is the same: function by function, the instructions are those of
+the first publication's binary. The file differs in the module path, the revision it records and
+the addresses that depend on them. `upgrade` does not replace an installation of the first
+publication, because the version is the same; to replace it:
 
 ```sh
 apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 25.12 and later

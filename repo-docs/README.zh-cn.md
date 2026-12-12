@@ -79,8 +79,8 @@ opkg remove luci-i18n-tailcoop-zh-cn luci-app-tailcoop && opkg remove tailcoop  
 ```
 
 `0.1.0` 的包在 2026-12-12 以相同的版本号重新发布过：包元数据改为现在的维护者和源码仓库地址，
-init 脚本带上许可证头，程序本身没有变化。版本号相同，`upgrade` 不会替换首次发布的那次安装；
-要替换的话：
+init 脚本带上许可证头。程序本身没有变化：逐函数的指令都与首次发布的二进制相同，文件里不同的是模块路径、
+记录的修订号，以及随之变化的地址。版本号相同，`upgrade` 不会替换首次发布的那次安装；要替换的话：
 
 ```sh
 apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 25.12 及以上
