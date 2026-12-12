@@ -1,0 +1,372 @@
+# TailCoop LuCI app: Simplified Chinese (zh-cn).
+# Source strings are the English texts inside _() in
+# htdocs/luci-static/resources/{tailcoop.js,view/tailcoop/overview.js,
+# view/status/include/80_tailcoop.js}; keep this file in step with them.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8"
+"Plural-Forms: nplurals=1; plural=0;"
+
+
+msgid "Error: "
+msgstr "错误："
+
+msgid "Cannot read the status: "
+msgstr "无法读取状态："
+
+msgid "Retry"
+msgstr "重试"
+
+msgid "The tunnel daemon is not running: "
+msgstr "隧道守护进程未运行："
+
+msgid "(start the service the first time after installing)"
+msgstr "（安装后首次使用请先启动服务）"
+
+msgid "Connection"
+msgstr "连接"
+
+msgid "Account"
+msgstr "账号"
+
+msgid "Device"
+msgstr "设备"
+
+msgid "Log out"
+msgstr "退出登录"
+
+msgid "Log out? The device credentials are erased and the tunnel is disconnected."
+msgstr "确定退出登录？设备凭据将被清除，隧道断开。"
+
+msgid "Log out failed"
+msgstr "退出失败"
+
+msgid "Handshake %s"
+msgstr "握手 %s"
+
+msgid "Endpoint "
+msgstr "端点 "
+
+msgid "Obfuscation: "
+msgstr "混淆："
+
+msgid "On"
+msgstr "开"
+
+msgid "Off"
+msgstr "关"
+
+msgid "Since "
+msgstr "自 "
+
+msgid "Waiting for the first handshake…"
+msgstr "等待首个握手…"
+
+msgid "Auto-connect: "
+msgstr "开机自连："
+
+msgid "Last error: "
+msgstr "最近错误："
+
+msgid "Connecting…"
+msgstr "连接中…"
+
+msgid "Disconnect"
+msgstr "断开"
+
+msgid "Connect"
+msgstr "连接"
+
+msgid "Please wait…"
+msgstr "请稍候…"
+
+msgid "Disconnect failed"
+msgstr "断开失败"
+
+msgid "Connect failed"
+msgstr "连接失败"
+
+msgid "Switch exit"
+msgstr "切换出口"
+
+msgid "Reconnecting to %s…"
+msgstr "正在重连到 %s…"
+
+msgid "Switch failed"
+msgstr "切换失败"
+
+msgid "Sign in to TailCoop"
+msgstr "登录 TailCoop"
+
+msgid "Email code"
+msgstr "邮箱验证码"
+
+msgid "Account device code"
+msgstr "母鸡账号"
+
+msgid "Token"
+msgstr "令牌"
+
+msgid "I have read and agree to"
+msgstr "我已阅读并同意"
+
+msgid "Please tick the box to accept the terms of service"
+msgstr "请先勾选同意服务条款"
+
+msgid "Enter your email address to receive a 6-digit code (valid for 10 minutes). New addresses are registered on first sign-in."
+msgstr "输入邮箱接收 6 位验证码（10 分钟有效）。首次登录的邮箱自动注册。"
+
+msgid "Open the link in a browser on any device, sign in with your account, then come back to this page."
+msgstr "在任意设备的浏览器打开链接，用母鸡账号登录后回到此页。"
+
+msgid "Fallback: paste an account token (g_…) and an order number to activate."
+msgstr "备用：粘贴账号令牌（g_…）与订单号激活。"
+
+msgid "Email address"
+msgstr "邮箱地址"
+
+msgid "6-digit code"
+msgstr "6 位验证码"
+
+msgid "Send code"
+msgstr "发送验证码"
+
+msgid "Please enter an email address"
+msgstr "请输入邮箱地址"
+
+msgid "Code sent to %s, valid for %d minutes"
+msgstr "验证码已发送至 %s，%d 分钟内有效"
+
+msgid "Resend in %d s"
+msgstr "%d 秒后可重发"
+
+msgid "Sign in and activate"
+msgstr "登录并激活"
+
+msgid "Please request the code first"
+msgstr "请先发送验证码"
+
+msgid "Please enter the code from the email"
+msgstr "请输入邮件中的验证码"
+
+msgid "Signed in"
+msgstr "登录成功"
+
+msgid "Email"
+msgstr "邮箱"
+
+msgid "Code"
+msgstr "验证码"
+
+msgid "Start sign-in"
+msgstr "开始登录"
+
+msgid "Step 1"
+msgstr "第一步"
+
+msgid "Open the sign-in page in a browser (or copy the link to your phone)"
+msgstr "点此在浏览器打开登录页（或复制到手机）"
+
+msgid "Step 2"
+msgstr "第二步"
+
+msgid "Enter this code: "
+msgstr "输入验证码："
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Waiting for the sign-in to complete…"
+msgstr "等待完成登录…"
+
+msgid "Timed out, please start again"
+msgstr "已超时，请重新开始"
+
+msgid "Device code sign-in"
+msgstr "设备码登录"
+
+msgid "g_… account token"
+msgstr "g_… 账号令牌"
+
+msgid "Order number (leave empty for the free tier)"
+msgstr "订单号（可留空 = 免费档）"
+
+msgid "Activate"
+msgstr "激活"
+
+msgid "Please enter the token"
+msgstr "请输入令牌"
+
+msgid "Activated"
+msgstr "激活成功"
+
+msgid "Order"
+msgstr "订单"
+
+msgid "Usage"
+msgstr "流量"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Loading…"
+msgstr "加载中…"
+
+msgid "Plan"
+msgstr "套餐"
+
+msgid "This period"
+msgstr "本周期"
+
+msgid "Period ends"
+msgstr "周期至"
+
+msgid "Period"
+msgstr "周期"
+
+msgid "Total"
+msgstr "合计"
+
+msgid "Plans and activation codes"
+msgstr "套餐与激活码"
+
+msgid "Current plan"
+msgstr "当前套餐"
+
+msgid "Reading…"
+msgstr "读取中…"
+
+msgid "Plan catalogue"
+msgstr "套餐目录"
+
+msgid "Fetching purchase options…"
+msgstr "获取购买方式…"
+
+msgid "Purchase"
+msgstr "购买"
+
+msgid "Activation code (sent after the Telegram purchase)"
+msgstr "激活码（Telegram 购买后收到）"
+
+msgid "Redeem"
+msgstr "兑换"
+
+msgid "Please enter the activation code"
+msgstr "请输入激活码"
+
+msgid "Redeemed: %s (%d days)"
+msgstr "兑换成功：%s（%d 天）"
+
+msgid ". "
+msgstr "。"
+
+msgid "Activation code"
+msgstr "激活码"
+
+msgid "Data / period"
+msgstr "流量 / 周期"
+
+msgid "Price"
+msgstr "价格"
+
+msgid "No plans available to purchase"
+msgstr "暂无可购买的套餐"
+
+msgid "Buy on Telegram"
+msgstr "去 Telegram 购买"
+
+msgid "Purchase steps"
+msgstr "购买步骤"
+
+msgid "Online purchase is not open yet, please use an activation code."
+msgstr "购买入口暂未开放，请使用激活码。"
+
+msgid "Diagnostics"
+msgstr "诊断"
+
+msgid "Checking…"
+msgstr "检查中…"
+
+msgid "Self-test"
+msgstr "自检"
+
+msgid "OK"
+msgstr "正常"
+
+msgid "Failed"
+msgstr "异常"
+
+msgid "Recent log"
+msgstr "最近日志"
+
+msgid "(no log entries yet)"
+msgstr "（暂无日志）"
+
+msgid "Check again"
+msgstr "重新检查"
+
+msgid "Invalid response from the daemon"
+msgstr "守护进程返回无效响应"
+
+msgid "No handshake yet"
+msgstr "尚未握手"
+
+msgid "%d s ago"
+msgstr "%d 秒前"
+
+msgid "%d min ago"
+msgstr "%d 分钟前"
+
+msgid "%d h ago"
+msgstr "%d 小时前"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Disconnected"
+msgstr "未连接"
+
+msgid "LuCI exec permission is not in effect (Permission denied): after installing or upgrading the app, reload rpcd (/etc/init.d/rpcd restart) and sign in to LuCI again."
+msgstr "LuCI 执行权限未生效（Permission denied）：安装或升级插件后需重载 rpcd（/etc/init.d/rpcd restart）并重新登录 LuCI。"
+
+msgid "Client program not found: install tailcoop and luci-app-tailcoop, then start the service (/etc/init.d/tailcoop start)."
+msgstr "找不到客户端程序：请安装 tailcoop 与 luci-app-tailcoop，并启动服务（/etc/init.d/tailcoop start）。"
+
+msgid "Unknown error"
+msgstr "未知错误"
+
+msgid "Free tier"
+msgstr "免费档"
+
+msgid "small data allowance, upgrade by purchasing or redeeming an activation code"
+msgstr "流量额度较小，购买或兑换激活码后升级"
+
+msgid "Valid until "
+msgstr "有效至 "
+
+msgid "Alipay"
+msgstr "支付宝"
+
+msgid "WeChat Pay"
+msgstr "微信支付"
+
+msgid "Payment methods: "
+msgstr "支付方式："
+
+msgid "Daemon unreachable: "
+msgstr "守护进程不可达："
+
+msgid "Exit"
+msgstr "出口"
+
+msgid "Not logged in"
+msgstr "未登录"
+
+msgid "Traffic"
+msgstr "流量"
+
+msgid "Auto-connect"
+msgstr "开机自连"

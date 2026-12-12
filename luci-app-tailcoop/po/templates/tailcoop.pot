@@ -1,0 +1,370 @@
+# TailCoop LuCI app: translation template. Copy to po/<lang>/tailcoop.po.
+# Source strings are the English texts inside _() in
+# htdocs/luci-static/resources/{tailcoop.js,view/tailcoop/overview.js,
+# view/status/include/80_tailcoop.js}; keep this file in step with them.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8"
+
+msgid "Error: "
+msgstr ""
+
+msgid "Cannot read the status: "
+msgstr ""
+
+msgid "Retry"
+msgstr ""
+
+msgid "The tunnel daemon is not running: "
+msgstr ""
+
+msgid "(start the service the first time after installing)"
+msgstr ""
+
+msgid "Connection"
+msgstr ""
+
+msgid "Account"
+msgstr ""
+
+msgid "Device"
+msgstr ""
+
+msgid "Log out"
+msgstr ""
+
+msgid "Log out? The device credentials are erased and the tunnel is disconnected."
+msgstr ""
+
+msgid "Log out failed"
+msgstr ""
+
+msgid "Handshake %s"
+msgstr ""
+
+msgid "Endpoint "
+msgstr ""
+
+msgid "Obfuscation: "
+msgstr ""
+
+msgid "On"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
+msgid "Since "
+msgstr ""
+
+msgid "Waiting for the first handshake…"
+msgstr ""
+
+msgid "Auto-connect: "
+msgstr ""
+
+msgid "Last error: "
+msgstr ""
+
+msgid "Connecting…"
+msgstr ""
+
+msgid "Disconnect"
+msgstr ""
+
+msgid "Connect"
+msgstr ""
+
+msgid "Please wait…"
+msgstr ""
+
+msgid "Disconnect failed"
+msgstr ""
+
+msgid "Connect failed"
+msgstr ""
+
+msgid "Switch exit"
+msgstr ""
+
+msgid "Reconnecting to %s…"
+msgstr ""
+
+msgid "Switch failed"
+msgstr ""
+
+msgid "Sign in to TailCoop"
+msgstr ""
+
+msgid "Email code"
+msgstr ""
+
+msgid "Account device code"
+msgstr ""
+
+msgid "Token"
+msgstr ""
+
+msgid "I have read and agree to"
+msgstr ""
+
+msgid "Please tick the box to accept the terms of service"
+msgstr ""
+
+msgid "Enter your email address to receive a 6-digit code (valid for 10 minutes). New addresses are registered on first sign-in."
+msgstr ""
+
+msgid "Open the link in a browser on any device, sign in with your account, then come back to this page."
+msgstr ""
+
+msgid "Fallback: paste an account token (g_…) and an order number to activate."
+msgstr ""
+
+msgid "Email address"
+msgstr ""
+
+msgid "6-digit code"
+msgstr ""
+
+msgid "Send code"
+msgstr ""
+
+msgid "Please enter an email address"
+msgstr ""
+
+msgid "Code sent to %s, valid for %d minutes"
+msgstr ""
+
+msgid "Resend in %d s"
+msgstr ""
+
+msgid "Sign in and activate"
+msgstr ""
+
+msgid "Please request the code first"
+msgstr ""
+
+msgid "Please enter the code from the email"
+msgstr ""
+
+msgid "Signed in"
+msgstr ""
+
+msgid "Email"
+msgstr ""
+
+msgid "Code"
+msgstr ""
+
+msgid "Start sign-in"
+msgstr ""
+
+msgid "Step 1"
+msgstr ""
+
+msgid "Open the sign-in page in a browser (or copy the link to your phone)"
+msgstr ""
+
+msgid "Step 2"
+msgstr ""
+
+msgid "Enter this code: "
+msgstr ""
+
+msgid "Copy"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Waiting for the sign-in to complete…"
+msgstr ""
+
+msgid "Timed out, please start again"
+msgstr ""
+
+msgid "Device code sign-in"
+msgstr ""
+
+msgid "g_… account token"
+msgstr ""
+
+msgid "Order number (leave empty for the free tier)"
+msgstr ""
+
+msgid "Activate"
+msgstr ""
+
+msgid "Please enter the token"
+msgstr ""
+
+msgid "Activated"
+msgstr ""
+
+msgid "Order"
+msgstr ""
+
+msgid "Usage"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "Loading…"
+msgstr ""
+
+msgid "Plan"
+msgstr ""
+
+msgid "This period"
+msgstr ""
+
+msgid "Period ends"
+msgstr ""
+
+msgid "Period"
+msgstr ""
+
+msgid "Total"
+msgstr ""
+
+msgid "Plans and activation codes"
+msgstr ""
+
+msgid "Current plan"
+msgstr ""
+
+msgid "Reading…"
+msgstr ""
+
+msgid "Plan catalogue"
+msgstr ""
+
+msgid "Fetching purchase options…"
+msgstr ""
+
+msgid "Purchase"
+msgstr ""
+
+msgid "Activation code (sent after the Telegram purchase)"
+msgstr ""
+
+msgid "Redeem"
+msgstr ""
+
+msgid "Please enter the activation code"
+msgstr ""
+
+msgid "Redeemed: %s (%d days)"
+msgstr ""
+
+msgid ". "
+msgstr ""
+
+msgid "Activation code"
+msgstr ""
+
+msgid "Data / period"
+msgstr ""
+
+msgid "Price"
+msgstr ""
+
+msgid "No plans available to purchase"
+msgstr ""
+
+msgid "Buy on Telegram"
+msgstr ""
+
+msgid "Purchase steps"
+msgstr ""
+
+msgid "Online purchase is not open yet, please use an activation code."
+msgstr ""
+
+msgid "Diagnostics"
+msgstr ""
+
+msgid "Checking…"
+msgstr ""
+
+msgid "Self-test"
+msgstr ""
+
+msgid "OK"
+msgstr ""
+
+msgid "Failed"
+msgstr ""
+
+msgid "Recent log"
+msgstr ""
+
+msgid "(no log entries yet)"
+msgstr ""
+
+msgid "Check again"
+msgstr ""
+
+msgid "Invalid response from the daemon"
+msgstr ""
+
+msgid "No handshake yet"
+msgstr ""
+
+msgid "%d s ago"
+msgstr ""
+
+msgid "%d min ago"
+msgstr ""
+
+msgid "%d h ago"
+msgstr ""
+
+msgid "Connected"
+msgstr ""
+
+msgid "Disconnected"
+msgstr ""
+
+msgid "LuCI exec permission is not in effect (Permission denied): after installing or upgrading the app, reload rpcd (/etc/init.d/rpcd restart) and sign in to LuCI again."
+msgstr ""
+
+msgid "Client program not found: install tailcoop and luci-app-tailcoop, then start the service (/etc/init.d/tailcoop start)."
+msgstr ""
+
+msgid "Unknown error"
+msgstr ""
+
+msgid "Free tier"
+msgstr ""
+
+msgid "small data allowance, upgrade by purchasing or redeeming an activation code"
+msgstr ""
+
+msgid "Valid until "
+msgstr ""
+
+msgid "Alipay"
+msgstr ""
+
+msgid "WeChat Pay"
+msgstr ""
+
+msgid "Payment methods: "
+msgstr ""
+
+msgid "Daemon unreachable: "
+msgstr ""
+
+msgid "Exit"
+msgstr ""
+
+msgid "Not logged in"
+msgstr ""
+
+msgid "Traffic"
+msgstr ""
+
+msgid "Auto-connect"
+msgstr ""

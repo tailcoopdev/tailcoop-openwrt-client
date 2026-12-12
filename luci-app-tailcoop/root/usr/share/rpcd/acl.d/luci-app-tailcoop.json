@@ -1,0 +1,30 @@
+{
+	"luci-app-tailcoop": {
+		"description": "Grant access to TailCoop VPN status and control",
+		"read": {
+			"file": {
+				"/usr/bin/tailcoop rpc status *": [ "exec" ],
+				"/usr/bin/tailcoop rpc usage *": [ "exec" ],
+				"/usr/bin/tailcoop rpc pay *": [ "exec" ],
+				"/usr/bin/tailcoop rpc logs *": [ "exec" ],
+				"/usr/bin/tailcoop rpc doctor *": [ "exec" ],
+				"/usr/bin/tailcoop rpc regions *": [ "exec" ],
+				"/usr/bin/tailcoop rpc version *": [ "exec" ]
+			}
+		},
+		"write": {
+			"file": {
+				"/usr/bin/tailcoop rpc up *": [ "exec" ],
+				"/usr/bin/tailcoop rpc down *": [ "exec" ],
+				"/usr/bin/tailcoop rpc region *": [ "exec" ],
+				"/usr/bin/tailcoop rpc login-email-request *": [ "exec" ],
+				"/usr/bin/tailcoop rpc login-email-verify *": [ "exec" ],
+				"/usr/bin/tailcoop rpc login-device-start *": [ "exec" ],
+				"/usr/bin/tailcoop rpc login-device-poll *": [ "exec" ],
+				"/usr/bin/tailcoop rpc login-activate *": [ "exec" ],
+				"/usr/bin/tailcoop rpc logout *": [ "exec" ],
+				"/usr/bin/tailcoop rpc redeem *": [ "exec" ]
+			}
+		}
+	}
+}

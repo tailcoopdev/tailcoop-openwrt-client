@@ -1,0 +1,122 @@
+# TailCoop for OpenWrt
+
+The package repository of the [TailCoop](https://tailcoop.uk) VPN client for OpenWrt:
+`tailcoop` (client and daemon), `luci-app-tailcoop` (the web interface) and its language packs.
+
+The package indexes are signed. A router that does not hold the repository key refuses the feed,
+so what gets installed is what was signed here.
+
+## Supported systems
+
+| OpenWrt | Package manager | Architectures |
+|---|---|---|
+| 25.12 and later | apk | `x86_64`, `aarch64_generic`, `aarch64_cortex-a53`, `aarch64_cortex-a72`, `arm_cortex-a7_neon-vfpv4`, `arm_cortex-a15_neon-vfpv4`, `mipsel_24kc`, `mips_24kc`, `riscv64_riscv64` |
+| 23.05, 24.10 | opkg | the same |
+
+Derivatives of these releases (ImmortalWrt, iStoreOS, ...) use the same commands. To see a
+device's architecture:
+
+```sh
+. /etc/openwrt_release; echo $DISTRIB_ARCH
+```
+
+Dependencies that are not in this repository (`kmod-tun`, `ip-full`, `ca-bundle`, `dnsmasq`,
+`luci-base`, `rpcd-mod-file`) come from the official OpenWrt feeds of the same release, so the
+router needs Internet access while installing. The client needs about 12 MB in the overlay.
+
+## Install
+
+Run over SSH as root.
+
+### OpenWrt 25.12 and later (apk)
+
+```sh
+# 1. Trust the repository's key (once)
+wget -O /etc/apk/keys/tailcoop.pem https://raw.githubusercontent.com/tailcoopdev/tailcoop-openwrt/main/keys/tailcoop.pem
+
+# 2. Add the feed of this device's architecture (once; the address stays the same for later versions)
+. /etc/openwrt_release
+echo "https://raw.githubusercontent.com/tailcoopdev/tailcoop-openwrt/main/apk/$DISTRIB_ARCH/packages.adb" > /etc/apk/repositories.d/tailcoop.list
+
+# 3. Install
+apk update
+apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn
+```
+
+### OpenWrt 23.05 / 24.10 (opkg)
+
+```sh
+# 1. Trust the repository's key (once). opkg looks the key up by its fingerprint,
+#    so the file name must stay exactly this.
+mkdir -p /etc/opkg/keys
+wget -O /etc/opkg/keys/8cb249925ce164e8 https://raw.githubusercontent.com/tailcoopdev/tailcoop-openwrt/main/keys/8cb249925ce164e8
+
+# 2. Add the feed of this device's architecture (once)
+. /etc/openwrt_release
+echo "src/gz tailcoop https://raw.githubusercontent.com/tailcoopdev/tailcoop-openwrt/main/opkg/$DISTRIB_ARCH" >> /etc/opkg/customfeeds.conf
+
+# 3. Install
+opkg update
+opkg install luci-app-tailcoop luci-i18n-tailcoop-zh-cn
+```
+
+If a download is cut off (an unstable line to GitHub shows `wget: exited with error 4` or
+`unexpected end of file`), run the install command again: apk and opkg continue where they
+stopped. A package that arrived incomplete is not installed.
+
+## Use
+
+- **Web interface**: LuCI, *Services > TailCoop*. Sign in (email code, account device code or
+  token), connect, switch the exit, follow usage and the current plan, buy a plan or redeem an
+  activation code, run the self-test.
+- **Command line**: `tailcoop status`, `tailcoop login --email you@example.com`, `tailcoop up`,
+  `tailcoop down`.
+- **Language**: the interface follows the LuCI language (*System > Language and Style*). Chinese
+  needs the `luci-i18n-tailcoop-zh-cn` package, which the commands above install.
+- **Service**: `/etc/init.d/tailcoop` is enabled at boot and reconnects on its own with the saved
+  account.
+
+## Update and removal
+
+```sh
+apk update && apk upgrade                      # 25.12 and later
+opkg update && opkg upgrade tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 23.05 / 24.10
+
+apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop                      # 25.12 and later
+opkg remove luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop                  # 23.05 / 24.10
+```
+
+## What is in this repository
+
+```
+keys/tailcoop.pem       apk feed key
+keys/<16 hex digits>    opkg feed key, named by its fingerprint
+apk/<arch>/             signed index (packages.adb) and the packages of each architecture
+opkg/<arch>/            signed index (Packages, Packages.gz, Packages.sig) and the packages
+SHA256SUMS              checksums of every key, index and package
+BUILD-INFO.txt          version, build time, client binary checksum per architecture
+LICENSE                 license of the client (GNU General Public License, version 2)
+```
+
+Each release of this repository is tagged (`v<version>`). The client binary inside the package of
+an architecture is exactly the file whose checksum `BUILD-INFO.txt` lists.
+
+## Source code and license
+
+The client in these packages is free software. Its source code is published at
+[tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client):
+the sources of version `0.1.0` are the tag `v0.1.0` there, and the build scripts and package
+recipes of that repository are the ones these packages were made with.
+
+- `tailcoop` (client, daemon, OpenWrt integration): GNU General Public License, version 2. The
+  license text is [`LICENSE`](LICENSE) in this repository.
+- `luci-app-tailcoop` and the packaging tools: Apache License 2.0 (see the source repository).
+
+## Integrity: what the signature covers
+
+- **apk**: the index `packages.adb` carries the repository's signature; apk checks it before it
+  uses the index. Without the key in `/etc/apk/keys/` the feed is refused (`UNTRUSTED`).
+- **opkg**: `Packages.sig` signs the uncompressed `Packages`; without the key in
+  `/etc/opkg/keys/` the list is discarded (`Signature check failed`) and nothing installs.
+
+Report a problem through the contact page of [tailcoop.uk](https://tailcoop.uk).
