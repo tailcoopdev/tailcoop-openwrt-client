@@ -1,0 +1,86 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# TailCoop post-removal (opkg postrm / apk post-deinstall): the package's files are gone by now,
+# so this is plain shell (busybox ash, uci and jsonfilter from the base system).
+#
+# Deliberate: /etc/tailcoop is KEPT - login state, device key, and the backup of the dnsmasq
+# upstream settings - so a reinstall (or an upgrade that goes through remove + install) finds the
+# user signed in and connects again. Remove the directory by hand to wipe the router.
+#
+# `$` is written single in this file; apk-mkpkg.sh applies the Makefile unescape ($$ -> $) to it
+# as it does to the postinst, so it can be moved into tailcoop/Makefile unchanged.
+[ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# 1. dnsmasq: the tunnel resolver include from every instance's conf-dir. The daemon's teardown
+#    (prerm) normally removed it; this is for a daemon that died without one.
+dns_changed=0
+for f in /tmp/dnsmasq*/tailcoop.conf; do
+	[ -f "$f" ] || continue
+	rm -f "$f"
+	dns_changed=1
+done
+
+# While connected the upstream settings of the uci dhcp instances (noresolv, list server) are
+# neutralised and backed up in /etc/tailcoop/dnsmasq-uci.json; the daemon restores them in its
+# teardown. If the backup is still here the binary could not run (prerm): replay it with the
+# base system's jsonfilter. Instances are addressed by position (@dnsmasq[N]) because uci derives
+# the names of anonymous sections from a hash of their options.
+B=/etc/tailcoop/dnsmasq-uci.json
+if [ -f "$B" ] && have uci && have jsonfilter; then
+	i=0
+	while :; do
+		idx=$(jsonfilter -i "$B" -e "@.instances[$i].index" 2>/dev/null) || break
+		[ -n "$idx" ] || break
+		ref="dhcp.@dnsmasq[$idx]"
+		if [ "$(jsonfilter -i "$B" -e "@.instances[$i].noresolv_set" 2>/dev/null)" = "true" ]; then
+			uci -q set "$ref.noresolv=$(jsonfilter -i "$B" -e "@.instances[$i].noresolv" 2>/dev/null)"
+		else
+			uci -q delete "$ref.noresolv"
+		fi
+		servers=$(jsonfilter -i "$B" -e "@.instances[$i].servers[*]" 2>/dev/null)
+		if [ -n "$servers" ]; then
+			uci -q delete "$ref.server"
+			echo "$servers" | while read -r s; do
+				[ -n "$s" ] && uci -q add_list "$ref.server=$s"
+			done
+		fi
+		i=$((i + 1))
+	done
+	uci commit dhcp
+	rm -f "$B"
+	dns_changed=1
+fi
+if [ "$dns_changed" = 1 ] && [ -x /etc/init.d/dnsmasq ]; then
+	/etc/init.d/dnsmasq restart
+fi
+
+# 2. firewall: the masquerading zone tailcoop (only a zone really named tailcoop) and, when it
+#    goes, every forwarding that points at it - unusable without the zone. A leftover
+#    tailcoop_lan without that zone goes on its own. Committed and reloaded, like
+#    FirewallRemove() in the daemon. Nothing else in /etc/config/firewall is touched.
+if have uci && [ "$(uci -q get firewall.tailcoop.name)" = "tailcoop" ]; then
+	{
+		for s in $(uci -q show firewall 2>/dev/null | grep '=forwarding$' | cut -d. -f2 | cut -d= -f1); do
+			case "$(uci -q get "firewall.$s.src")/$(uci -q get "firewall.$s.dest")" in
+			tailcoop/*|*/tailcoop) echo "delete firewall.$s" ;;
+			esac
+		done
+		echo "delete firewall.tailcoop"
+		echo "commit firewall"
+	} | uci -q batch
+	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload
+elif have uci && [ -n "$(uci -q get firewall.tailcoop_lan.dest)" ]; then
+	printf 'delete firewall.tailcoop_lan\ncommit firewall\n' | uci -q batch
+	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload
+fi
+
+# 3. autostart links (rc.common's disable removes S*tailcoop / K*tailcoop; the init script itself
+#    is already gone) and the runtime files in tmpfs: the daemon log and the record of the LAN
+#    routes it displaced (tailcoop-routes.json). /etc/tailcoop stays, see above.
+rm -f /etc/rc.d/S*tailcoop /etc/rc.d/K*tailcoop
+rm -rf /var/run/tailcoop
+rm -f /tmp/tailcoop-daemon.log /tmp/tailcoop-routes.json
+exit 0

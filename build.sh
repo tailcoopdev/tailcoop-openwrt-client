@@ -17,13 +17,17 @@ RELEASE=1
 DIST=dist
 mkdir -p "$DIST"
 
+# -buildvcs=false: what a binary records is the source, not the checkout it was built in. With
+# the stamp on, two checkouts of the same source (another commit, a modified tree) give two
+# different files, and then neither the package repository's "built from the tag, byte-identical"
+# nor tailcoop/hash.mk (the hash of the tarball built from the tag) can hold.
 build() {
 	goos=$1
 	goarch=$2
 	shift 2
 	name=$goarch
 	[ "$goos" = linux ] || name="$goos-$goarch"
-	env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" "$@" go build -trimpath -ldflags="-s -w" -o "$DIST/tailcoop-$name" .
+	env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" "$@" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$DIST/tailcoop-$name" .
 }
 
 build linux amd64

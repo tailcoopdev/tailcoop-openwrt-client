@@ -6,7 +6,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"time"
 )
 
 // platform is detected at init (platform.go): one binary for OpenWrt / Merlin / DD-WRT / Linux.
@@ -24,8 +23,10 @@ func main() {
 		}
 	case "cleanup":
 		// procd stop_service hook: the daemon itself tears down on SIGTERM, so only clean
-		// leftovers (split routes / dnsmasq include) when it is already gone.
-		if _, err := callCtl(ctlReq{Op: opStatus}, 3*time.Second); err == nil {
+		// leftovers (split routes / dnsmasq include) when it is already gone. Judged by ping,
+		// not status: status waits for the daemon lock, which a connect attempt holds for 20 s+
+		// per fetch, and a live daemon taken for a dead one had its half-built tunnel torn down.
+		if daemonAlive() {
 			return
 		}
 		teardownNetwork(nil, false) // also restores the router's DNS

@@ -9,8 +9,14 @@ package main
 //
 // Security model (the console runs as root and can control the tunnel):
 //
-//	LAN only   requests whose peer address is not private (RFC1918 / link-local / ULA /
-//	           loopback) are refused, so a port-forwarded or WAN-side request never gets in.
+//	LAN only   both ends of the connection have to be on the LAN side. The peer address has to be
+//	           private (RFC1918 / link-local / ULA / loopback), and the address the connection
+//	           arrived on must not belong to an interface that carries the default route: the
+//	           service listens on 0.0.0.0, and behind a double NAT / CGNAT the WAN address is
+//	           private too, so the upstream box would get in on the peer check alone. A box with
+//	           a single interface has no WAN side to tell apart and is judged by the peer address
+//	           only; where that is not enough, TAILCOOP_WEB_LISTEN / uci tailcoop.web.listen
+//	           names the LAN address the console binds to (webAllowed, lanSide).
 //	access key the first time, the browser must present the per-install key
 //	           (<state>/web_key, shown by `tailcoop status` to root over SSH):
 //	           http://<router>:<port>/?key=<key> → session cookie (12h). Nobody on the LAN
@@ -166,7 +172,8 @@ func webUIHint() string {
 	return fmt.Sprintf("http://<路由器 IP>:%d（访问密钥见 tailcoop status）", webReportedPort())
 }
 
-// webURL is what `tailcoop status` prints to root: LAN address + port + key.
+// webURL is what `tailcoop status` prints to root: LAN address + port + key. Bound to one
+// address explicitly, that address is the one to name.
 func webURL() string {
 	w := webStatus()
 	if w == nil || !w.Enabled {
@@ -176,7 +183,14 @@ func webURL() string {
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("http://%s:%d/?key=%s", consoleHost(lanHosts(), physicalGateway().dev), w.Port, key)
+	host := consoleHost(lanHosts(), physicalGateway().dev)
+	if webListenExplicit() {
+		host = webListen()
+	}
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]" // an IPv6 literal in a URL
+	}
+	return fmt.Sprintf("http://%s:%d/?key=%s", host, w.Port, key)
 }
 
 // webEntryAfterStart is the console line `tailcoop install` prints right after launching the
@@ -300,7 +314,7 @@ func startWebConsole() {
 	mux.HandleFunc("/logout", webLogout)
 	mux.HandleFunc("/api/rpc", webAPI)
 	mux.HandleFunc("/", webIndex)
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := newWebServer(mux) // timeouts and header limit: hard_web_limit.go
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logf("web console: %v", err)
@@ -311,37 +325,33 @@ func startWebConsole() {
 		_ = os.Remove(webBoundFile())
 		_ = srv.Close()
 	}()
-	logf("web console listening on 0.0.0.0:%d (LAN only, access key required)", port)
+	logf("web console listening on %s:%d (LAN only, access key required)", webListen(), port)
 }
 
 // listenWeb binds the console port. A default port that is already taken moves to the next
 // free one: koolshare's Merlin build runs its own cfg_server on 7788 (measured on an RT-AX58U
 // after a real restart), which used to leave the console silently dead - the platform's only
-// UI. A pinned port (TAILCOOP_WEB_PORT / <state>/web_port) binds as is or fails.
+// UI. A pinned port (TAILCOOP_WEB_PORT / <state>/web_port) binds as is or fails. The address
+// is webListen (0.0.0.0 unless set: hard_web_net.go).
 func listenWeb(want int, mayMove bool) (net.Listener, int, error) {
 	tries := 1
 	if mayMove {
 		tries = webPortTries
 	}
 	for i := 0; i < tries; i++ {
-		ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", want+i))
+		ln, err := net.Listen("tcp", listenHostPort(want+i))
 		if err == nil {
-			return ln, want + i, nil
+			port := want + i
+			if ta, ok := ln.Addr().(*net.TCPAddr); ok && ta.Port != 0 {
+				port = ta.Port // the port really bound (want may be 0 in a test)
+			}
+			return ln, port, nil
 		}
 		if !mayMove || !errors.Is(err, syscall.EADDRINUSE) {
 			return nil, 0, err
 		}
 	}
-	return nil, 0, fmt.Errorf("listen 0.0.0.0:%d-%d: all ports in use", want, want+tries-1)
-}
-
-func webAllowed(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && isPrivateIP(ip)
+	return nil, 0, fmt.Errorf("listen %s:%d-%d: all ports in use", webListen(), want, want+tries-1)
 }
 
 func webAuthed(r *http.Request) bool {
@@ -433,10 +443,17 @@ func webIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if k := r.URL.Query().Get("key"); k != "" && webKeyOK(k) {
-		webSessionStart(w)
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
+	if k := r.URL.Query().Get("key"); k != "" {
+		// The same rate limit as /login: this is the other place a key is checked.
+		if !webLoginAllowed(r) {
+			http.Error(w, "too many attempts", http.StatusTooManyRequests)
+			return
+		}
+		if webKeyOK(k) {
+			webSessionStart(w)
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -451,6 +468,12 @@ func webIndex(w http.ResponseWriter, r *http.Request) {
 
 func webLogin(w http.ResponseWriter, r *http.Request) {
 	if !webAllowed(r) || !webSameOriginPost(w, r) {
+		return
+	}
+	// Per address and overall (token buckets, hard_web_limit.go) before the body is read and
+	// the key compared: a flood of guesses must not cost the router a key check each.
+	if !webLoginAllowed(r) {
+		tooManyAttempts(w)
 		return
 	}
 	var a struct {
@@ -518,12 +541,7 @@ func webAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func webJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
+	webJSONStatus(w, http.StatusOK, v)
 }
 
 // The pages are static strings built by us (all dynamic data is inserted by the page's own
@@ -574,6 +592,12 @@ hr{border:0;border-top:1px solid #232a31;margin:10px 0}
 <script>
 'use strict';
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+// safeURL: a link is opened only for an http(s) URL (or a protocol-relative one) the service sent;
+// anything else - javascript:, data:, a value with control characters or whitespace, one with a
+// user:password@ host - is shown as text. rpc.go's safeURL strips such values before they leave
+// the daemon; this is the same rule on the page, so a stale page or another source cannot undo it.
+function safeURL(u){if(typeof u!=='string'||!u||/[\x00-\x20\x7f]/.test(u))return '';if(!/^(https?:\/\/|\/\/)[^\s\/?#]+/i.test(u))return '';if(/^(?:https?:)?\/\/[^\/?#]*@/i.test(u))return '';return u;}
+function link(u,text,cls){var s=safeURL(u);return s?'<a'+(cls?' class="'+cls+'"':'')+' href="'+esc(s)+'" target="_blank" rel="noopener noreferrer">'+esc(text||s)+'</a>':esc(text||u);}
 function fmtBytes(n){n=Number(n)||0;var u=['B','KB','MB','GB','TB'];var i=0;while(n>=1024&&i<u.length-1){n/=1024;i++;}return(n>=100||i===0?Math.round(n):n.toFixed(1))+' '+u[i];}
 function fmtAgo(s){if(s==null||s<0)return'—';if(s<60)return s+' 秒前';if(s<3600)return Math.floor(s/60)+' 分钟前';return Math.floor(s/3600)+' 小时前';}
 async function api(cmd,args){
@@ -659,7 +683,7 @@ function renderLogin(){
 	'<div id="device" style="display:none"><p class="muted">在已登录 TailCoop 的设备上打开下面的链接并确认本设备：</p><div class="row"><button class="primary" id="dstart">获取设备码</button></div><div id="dinfo"></div></div>'+
 	'<div id="token" style="display:none"><div class="row"><input type="text" id="tok" placeholder="账号令牌（g_…）"></div><div class="row"><input type="text" id="order" placeholder="订单号（可选）"></div><div class="row"><button class="primary" id="act">激活</button></div></div>'+
 	'<label class="chk"><input type="checkbox" id="terms"> 我已阅读并同意 '+
-	(S.legal||[]).map(function(l){return '<a href="'+esc(l.url)+'" target="_blank" rel="noreferrer">'+esc(l.label)+'</a>';}).join('、')+
+	(S.legal||[]).map(function(l){return link(l.url,l.label);}).join('、')+
 	'</label><p class="muted">已有激活码？先登录，再在「套餐」里兑换。</p></section>';
 	el('content').querySelectorAll('.tabs button').forEach(function(b){b.onclick=function(){el('content').querySelectorAll('.tabs button').forEach(function(x){x.classList.remove('active');});b.classList.add('active');
 		['email','device','token'].forEach(function(id){el(id).style.display=id===b.dataset.t?'':'none';});};});
@@ -668,7 +692,7 @@ function renderLogin(){
 	el('send').onclick=busy(el('send'),async function(){if(!terms())throw new Error('请先勾选同意服务条款');var r=await api('login-email-request',{email:el('email_in').value.trim(),acceptTerms:true});sentTo=el('email_in').value.trim();el('verify').disabled=false;msg(el('msgs'),'ok','验证码已发送，'+r.expiresIn+' 秒内有效');});
 	el('verify').onclick=busy(el('verify'),async function(){if(!terms())throw new Error('请先勾选同意服务条款');await api('login-email-verify',{email:sentTo||el('email_in').value.trim(),code:el('code').value.trim(),acceptTerms:true});refresh();});
 	el('dstart').onclick=busy(el('dstart'),async function(){if(!terms())throw new Error('请先勾选同意服务条款');var r=await api('login-device-start',{acceptTerms:true});devCode=r.deviceCode;
-		el('dinfo').innerHTML='<div class="row"><a class="mono" href="'+esc(r.verificationUrl)+'" target="_blank" rel="noreferrer">'+esc(r.verificationUrl)+'</a></div><div class="row">用户码：<b class="mono">'+esc(r.userCode)+'</b> <span id="dstate" class="muted">等待确认…</span></div>';
+		el('dinfo').innerHTML='<div class="row">'+link(r.verificationUrl,'','mono')+'</div><div class="row">用户码：<b class="mono">'+esc(r.userCode)+'</b> <span id="dstate" class="muted">等待确认…</span></div>';
 		var deadline=Date.now()+r.expiresIn*1000;
 		// why the wait ended, said next to the user code; only for the code still on screen
 		function dstate(text){if(devCode!==r.deviceCode||!el('dstate'))return;el('dstate').className='badge warn';el('dstate').textContent=text;}
@@ -724,7 +748,8 @@ async function loadPlans(){
 		(p.plans||[]).forEach(function(pl){PLAN[pl.planId]=pl.name;h+='<div class="row"><span style="flex:1"><b>'+esc(pl.name)+'</b> <span class="muted">'+esc(pl.quota)+' / '+esc(pl.period)+'</span></span><b>'+esc(pl.price)+'</b></div>';});
 		if(!el('plans'))return;
 		el('plans').innerHTML=h||'<div class="muted">'+esc(p.plansError||'暂无可购买的套餐')+'</div>';
-		el('buyrow').innerHTML=p.buyUrl?'<a class="btn" href="'+esc(p.buyUrl)+'" target="_blank" rel="noreferrer">去 Telegram 购买</a> '+payMethods(p.telegram):'<span class="muted">购买入口暂未开放，请使用激活码。</span>';
+		var buy=safeURL(p.buyUrl);
+		el('buyrow').innerHTML=buy?link(buy,'去 Telegram 购买','btn')+' '+payMethods(p.telegram):'<span class="muted">购买入口暂未开放，请使用激活码。</span>';
 		drawPlan();
 	}catch(e){if(el('plans'))el('plans').innerHTML='<span class="muted">套餐读取失败：'+esc(e.message)+'</span>';}
 }

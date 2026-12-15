@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# TailCoop pre-removal (opkg prerm / apk pre-deinstall): stop the daemon and tear the tunnel
+# down while the binary is still installed - the postrm runs after the package's files are gone.
+#
+# `$` is written single in this file; apk-mkpkg.sh applies the Makefile unescape ($$ -> $) to it
+# as it does to the postinst, so it can be moved into tailcoop/Makefile unchanged.
+[ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+
+# daemon_pids: the tunneld processes (cmdline "tailcoop tunneld"), not a short-lived
+# `tailcoop rpc` started by LuCI.
+daemon_pids() {
+	for d in /proc/[0-9]*; do
+		[ -r "$d/cmdline" ] || continue
+		# cmdline is "tailcoop<NUL>tunneld<NUL>": xargs -0 prints the words, two per line.
+		if xargs -0 -n2 echo < "$d/cmdline" 2>/dev/null | head -n 1 | grep -q '^tailcoop tunneld$'; then
+			echo "${d#/proc/}"
+		fi
+	done
+}
+
+# procd respawns a plain kill: `stop` runs the init script's stop_service (tailcoop cleanup) and
+# sends the daemon SIGTERM, whose own teardown takes the routes, the DNS override and the TUN down
+# (the dnsmasq restart is detached, so it is quick). Without the init script (development
+# deployment): SIGTERM directly.
+if [ -x /etc/init.d/tailcoop ]; then
+	/etc/init.d/tailcoop stop
+else
+	for p in $(daemon_pids); do kill "$p" 2>/dev/null; done
+fi
+# Give a slow router a moment to finish, then make sure nothing of the daemon is left.
+n=0
+while [ "$n" -lt 5 ] && [ -n "$(daemon_pids)" ]; do
+	sleep 1
+	n=$((n + 1))
+done
+for p in $(daemon_pids); do kill -9 "$p" 2>/dev/null; done
+
+# A daemon that was already gone (crash, SIGKILL, OOM) left routes and the DNS override behind:
+# `cleanup` undoes exactly that when no daemon answers any more, and does nothing when one does.
+[ -x /usr/bin/tailcoop ] && /usr/bin/tailcoop cleanup 2>/dev/null
+exit 0

@@ -197,8 +197,9 @@ func (o *openwrtPlatform) EnsureFirewall() {
 	o.zoneOnce.Do(func() { go ensureFirewallZone() })
 }
 
-// Reassert is a no-op: uci config and the tmpfs conf-dir survive service restarts.
-func (*openwrtPlatform) Reassert([]string) {}
+// Reassert puts the DNS takeover back when its dnsmasq include was dropped (renamed instance,
+// cleaned /tmp, package upgrade); an intact include costs one file read per maintain tick.
+func (*openwrtPlatform) Reassert(dns []string) { reassertDNS(dns) }
 
 // EnsureTUN: OpenWrt gets TUN as a package dependency (kmod-tun), nothing to provision here.
 func (o *openwrtPlatform) EnsureTUN() error {

@@ -44,6 +44,15 @@ RELEASE=1
 for f in apk/tailcoop.key apk/tailcoop.pem opkg/tailcoop.sec opkg/tailcoop.pub; do
 	[ -s "$KEYS/$f" ] || { echo "missing signing key: $KEYS/$f" >&2; exit 1; }
 done
+# The install documents carry the out-of-band fingerprints of the two public keys (the users
+# fetch the keys from this very repository, so the fingerprints have to live in it as text):
+# a release made with rotated keys but stale documents must not go out.
+for k in apk/tailcoop.pem opkg/tailcoop.pub; do
+	sum=$(shasum -a 256 "$KEYS/$k" | cut -d' ' -f1)
+	for doc in repo-docs/README.md repo-docs/README.zh-cn.md; do
+		grep -qF "$sum" "$doc" || { echo "$doc does not name the SHA-256 of $k ($sum): the out-of-band fingerprints are stale" >&2; exit 1; }
+	done
+done
 [ -f dist/apk/x86_64/tailcoop-$VERSION-r$RELEASE.apk ] || { echo "dist/ is missing the apk packages (see build.sh SDK_DIR=)" >&2; exit 1; }
 [ -f dist/tailcoop_${VERSION}-${RELEASE}_x86_64.ipk ] || { echo "dist/ is missing the ipk packages (run ./build.sh)" >&2; exit 1; }
 # the LuCI app's language packs (its source strings are English)

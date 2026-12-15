@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -176,13 +177,23 @@ func runInstall(args []string) int {
 		return 2
 	}
 	if plat.Name() == "openwrt" {
-		fmt.Println("OpenWrt：请安装 ipk（/etc/init.d/tailcoop 已随包提供），无需 tailcoop install")
-		return 1
+		if !*uninstall {
+			fmt.Println("OpenWrt：请安装 ipk（/etc/init.d/tailcoop 已随包提供），无需 tailcoop install")
+			return 1
+		}
+		// opkg/apk own the files; this undoes what the daemon set up on the box (the package's
+		// prerm goes the same way through the service stop) and removes the runtime leftovers.
+		if err := openwrtUninstall(); err != nil {
+			fmt.Fprintln(os.Stderr, "卸载未完全完成：", err)
+			return 1
+		}
+		fmt.Printf("已停止守护进程并拆除路由 / DNS / 防火墙区，开机自启已移除；登录态与 %s 保留（重装可恢复）。软件包文件请用 opkg remove tailcoop（apk 版：apk del tailcoop）卸载\n", stateDir())
+		return 0
 	}
 	l := layoutFor(plat.Name())
 	if *uninstall {
 		if err := uninstallSelf(l); err != nil {
-			fmt.Fprintln(os.Stderr, "卸载失败：", err)
+			fmt.Fprintln(os.Stderr, "卸载未完全完成：", err)
 			return 1
 		}
 		fmt.Printf("已卸载开机自启与程序文件（登录态与 %s 保留）\n", filepath.Join(stateDir(), stateFile))
@@ -235,14 +246,28 @@ func startScriptContent() string {
 # TailCoop tunnel daemon launcher (created by ` + "`tailcoop install`" + `).
 [ -x ` + installDir + `/tailcoop ] || exit 0
 PIDF=` + pidFile + `
+
+# stop_daemon sends SIGTERM to the daemon named by the pid file and waits until it is really gone:
+# its own teardown takes routes, DNS and NAT down, which takes a moment on a slow router. Without
+# the wait a restart saw the old daemon still answering, called it running and was left with none
+# once it had exited; and a new daemon's DNS override could land before the old one's restore.
+stop_daemon() {
+	[ -f $PIDF ] || return 0
+	p=$(cat $PIDF 2>/dev/null)
+	rm -f $PIDF
+	[ -n "$p" ] && kill "$p" 2>/dev/null
+	n=0
+	while [ $n -lt 40 ] && kill -0 "$p" 2>/dev/null && ! grep -q ") Z " /proc/$p/stat 2>/dev/null; do
+		usleep 250000 2>/dev/null || sleep 1
+		n=$((n + 1))
+	done
+}
 case "$1" in
 stop)
-	[ -f $PIDF ] && kill $(cat $PIDF) 2>/dev/null
-	rm -f $PIDF
+	stop_daemon
 	exit 0 ;;
 restart)
-	sh ` + startScript + ` stop
-	sleep 1 ;;
+	stop_daemon ;;
 esac
 if [ -S /var/run/tailcoop/tunneld.sock ] && ` + installDir + `/tailcoop rpc version >/dev/null 2>&1; then
 	exit 0 # already running
@@ -388,11 +413,19 @@ func installNvramHook(h bootHook, hook string) error {
 	return nvramSet(h.nvram, val+hookBlock(hook))
 }
 
+// uninstallSelf removes everything tailcoop added to the box, in the order that keeps the
+// network working: the daemon is stopped and the tunnel, routes and the DNS override are gone
+// before the firewall rules are taken away, and the files go last. User state (login, device
+// key) is kept.
 func uninstallSelf(l firmwareLayout) error {
-	_, _ = callCtl(ctlReq{Op: opDown}, 10*time.Second)
-	stopDaemonByPid()
+	stopDaemonAndTeardown()
 	var first error
-	if r, ok := plat.(interface{ FirewallRemove() }); ok {
+	if r, ok := plat.(interface{ FirewallRemove() error }); ok {
+		if err := r.FirewallRemove(); err != nil {
+			first = err
+			fmt.Fprintln(os.Stderr, "警告：防火墙规则未清理：", err)
+		}
+	} else if r, ok := plat.(interface{ FirewallRemove() }); ok {
 		r.FirewallRemove()
 	}
 	if l.standaloneHook {
@@ -465,8 +498,47 @@ func stopDaemonByPid() {
 		_ = exec.Command("kill", p).Run()
 	}
 	if len(pids) > 0 {
-		time.Sleep(time.Second)
+		// Wait until they are really gone (bounded): what follows - a reinstall, the removal of
+		// the package files, the teardown of what a dead daemon left - must not run beside a
+		// daemon that is still taking its routes and resolver down.
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) && anyProcessAlive(pids, self) {
+			time.Sleep(200 * time.Millisecond)
+		}
 	}
+}
+
+// anyProcessAlive reports whether any of the pids (other than self) still exists.
+func anyProcessAlive(pids []string, self string) bool {
+	for _, p := range pids {
+		if p == self {
+			continue
+		}
+		pid, err := strconv.Atoi(p)
+		if err != nil {
+			continue
+		}
+		if proc, err := os.FindProcess(pid); err == nil && proc.Signal(syscall.Signal(0)) == nil {
+			if state, ok := procState(pid); ok && state == "Z" {
+				continue // exited, only waiting to be reaped
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// procState reads the state letter of /proc/<pid>/stat (Linux); ok is false without /proc.
+func procState(pid int) (string, bool) {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return "", false
+	}
+	i := strings.LastIndexByte(string(b), ')')
+	if i < 0 || i+2 >= len(b) {
+		return "", false
+	}
+	return string(b[i+2]), true
 }
 
 // isDaemonPid reports whether pid belongs to a `tailcoop tunneld` process (best effort: an

@@ -148,7 +148,9 @@ func deviceLoginStart(svc string) (*deviceStart, error) {
 		return nil, err
 	}
 	var st deviceStart
-	if err := json.Unmarshal(raw, &st); err != nil || st.DeviceCode == "" || st.VerificationURL == "" {
+	if err := json.Unmarshal(raw, &st); err != nil || st.DeviceCode == "" || safeURL(st.VerificationURL) == "" {
+		// The verification link is opened from two admin pages: one that is not http(s) is not
+		// a link to the sign-in page but an answer the service should never have given.
 		return nil, errors.New(tr("设备码登录：服务端响应异常", "Device code sign-in: unexpected answer from the service"))
 	}
 	if st.Interval <= 0 {
@@ -236,7 +238,8 @@ func activateAndSave(svc, token, label, order string, acceptTerms bool, deviceID
 	if err := saveState(s); err != nil {
 		return nil, err
 	}
-	logf("activated order=%s plan=%s keyVersion=%d label=%s", ar.OrderID, s.PlanID, ar.Activation.KeyVersion, label)
+	// The label is the account's e-mail address: logread is readable by everything on the box.
+	logf("activated order=%s plan=%s keyVersion=%d label=%s", ar.OrderID, s.PlanID, ar.Activation.KeyVersion, maskEmail(label))
 	return s, nil
 }
 

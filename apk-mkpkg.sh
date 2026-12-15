@@ -12,7 +12,9 @@
 # The result follows the SDK's include/package-pack.mk: the same `apk mkpkg` call, the same
 # wrappers around the postinst (default_postinst enables and starts a service that ships
 # /etc/init.d/<pkgname>; the LuCI package reloads rpcd, which reads its ACL files only at
-# startup), with the file trees of the packages' install rules. Checked against the SDK's own
+# startup) and around the prerm / postrm (default_prerm stops the service, default_postrm runs
+# the uci-defaults cleanup; the package's own scripts follow), with the file trees of the
+# packages' install rules. Checked against the SDK's own
 # `make package/tailcoop/compile` (25.12.6): same files, modes and scripts. Left out is what
 # the SDK adds for its own tree - the <name>-any virtual package, the implicit libc dependency,
 # the feeds/... origin, the long description of the recipe, and sstrip of the binary (about
@@ -31,6 +33,14 @@
 #   - everything in the package has to be a regular file or a directory owned by root.
 set -eu
 umask 022
+# The package records the owner of the files as they sit in the staging tree, so it has to be
+# built by root: the SDK image runs as "buildbot" (uid 1000), and a package built that way put
+# every file on the R3P owned by 65534. TAILCOOP_APK_ANY_USER=1 is for a non-root build whose
+# files are made root-owned another way.
+if [ "$(id -u)" != 0 ] && [ "${TAILCOOP_APK_ANY_USER:-}" != 1 ]; then
+	echo "apk-mkpkg.sh: run as root (uid 0) - the package records the owner of its files" >&2
+	exit 1
+fi
 [ $# -eq 4 ] || [ $# -eq 5 ] || { echo "usage: $0 <sdk-dir> <client-binary> <arch> <out-dir> [<i18n-root>]" >&2; exit 2; }
 SDK=$1; BIN=$2; ARCH=$3; OUT=$4
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -45,9 +55,11 @@ mkdir -p "$OUT"
 trap 'rm -rf "$W"' EXIT
 
 # wrap_script writes the SDK's package-script wrappers for one package into the given dir:
-# post-install, post-upgrade (same body, marked as an upgrade) and pre-deinstall.
-wrap_script() { # wrap_script <pkgname> <dir> <postinst body file>
-	P=$1 A=$2 BODY=$3
+# post-install, post-upgrade (same body, marked as an upgrade), pre-deinstall and, when a postrm
+# body is given, post-deinstall. The bodies are the package's own script text (Makefile or
+# tailcoop/files/*); `$` is unescaped ($$ -> $) exactly as for the postinst.
+wrap_script() { # wrap_script <pkgname> <dir> <postinst body> [<prerm body>] [<postrm body>]
+	P=$1 A=$2 BODY=$3 PRERM=${4:-} POSTRM=${5:-}
 	{
 		echo "#!/bin/sh"
 		echo '[ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0'
@@ -71,8 +83,24 @@ wrap_script() { # wrap_script <pkgname> <dir> <postinst body file>
 		echo '. ${IPKG_INSTROOT}/lib/functions.sh'
 		echo 'export root="${IPKG_INSTROOT}"'
 		echo "export pkgname=\"$P\""
+		# default_prerm stops and disables every /etc/init.d script the package ships; the
+		# package's own prerm follows (stop the daemon, tear the tunnel down while the binary
+		# is still installed - the postrm runs after the files are gone).
 		echo "default_prerm"
+		if [ -n "$PRERM" ]; then sed 's/\$\+/\$/g' "$PRERM"; fi
 	} > "$A/pre-deinstall"
+	[ -n "$POSTRM" ] || return 0
+	{
+		echo "#!/bin/sh"
+		echo '[ -s "${IPKG_INSTROOT}/lib/functions.sh" ] || exit 0'
+		echo '. ${IPKG_INSTROOT}/lib/functions.sh'
+		echo 'export root="${IPKG_INSTROOT}"'
+		echo "export pkgname=\"$P\""
+		# 25.12 firmware's /lib/functions.sh has no default_postrm (the SDK's staging tree has):
+		# call it only when it exists, or every uninstall prints "default_postrm: not found".
+		echo 'type default_postrm >/dev/null 2>&1 && default_postrm'
+		sed 's/\$\+/\$/g' "$POSTRM"
+	} > "$A/post-deinstall"
 }
 
 # seal records the SDK's file list and fixes the modes of the entries the script made itself.
@@ -85,9 +113,13 @@ seal() { # seal <pkgname> <root>
 
 mkpkg() { # mkpkg <pkgname> <control dir> <root> <info args...>
 	P=$1 A=$2 I=$3; shift 3
+	set -- "$@" --script "post-install:$A/post-install" --script "post-upgrade:$A/post-upgrade" \
+		--script "pre-deinstall:$A/pre-deinstall"
+	if [ -f "$A/post-deinstall" ]; then
+		set -- "$@" --script "post-deinstall:$A/post-deinstall"
+	fi
 	"$APK" mkpkg --info "name:$P" --info "version:$VER-r$REL" "$@" \
-		--script "post-install:$A/post-install" --script "post-upgrade:$A/post-upgrade" \
-		--script "pre-deinstall:$A/pre-deinstall" --files "$I" --output "$OUT/$P-$VER-r$REL.apk"
+		--files "$I" --output "$OUT/$P-$VER-r$REL.apk"
 }
 
 # ---- tailcoop --------------------------------------------------------------------------
@@ -98,7 +130,12 @@ cp "$HERE/tailcoop/files/tailcoop.init" "$I/etc/init.d/tailcoop"; chmod 755 "$I/
 chmod 700 "$I/etc/tailcoop"
 sed -n '/^define Package\/tailcoop\/postinst/,/^endef/p' "$HERE/tailcoop/Makefile" | sed '1d;$d' | sed '/^\s*#!/d' > "$A/postinst-pkg"
 [ -s "$A/postinst-pkg" ] || { echo "$0: no Package/tailcoop/postinst in tailcoop/Makefile" >&2; exit 1; }
-wrap_script "$P" "$A" "$A/postinst-pkg"
+# prerm / postrm live as plain files next to the init script (the ipk packs the same bytes).
+for s in prerm postrm; do
+	[ -s "$HERE/tailcoop/files/tailcoop.$s" ] || { echo "$0: missing tailcoop/files/tailcoop.$s" >&2; exit 1; }
+	sed '/^\s*#!/d' "$HERE/tailcoop/files/tailcoop.$s" > "$A/$s-pkg"
+done
+wrap_script "$P" "$A" "$A/postinst-pkg" "$A/prerm-pkg" "$A/postrm-pkg"
 seal "$P" "$I"
 mkpkg "$P" "$A" "$I" \
 	--info "arch:$ARCH" --info "license:GPL-2.0-only" --info "origin:$P" \

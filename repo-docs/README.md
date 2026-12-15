@@ -60,6 +60,36 @@ opkg update
 opkg install luci-app-tailcoop luci-i18n-tailcoop-zh-cn
 ```
 
+### Check the key before you trust it
+
+The key is fetched from the same address as the packages, so on its own it proves nothing: a wrong
+or replaced key would simply sign whatever it is given. That is why the fingerprints of the two key
+files are given here, outside the download. Compare the file on the router before the first
+`apk update` / `opkg update`:
+
+```sh
+# apk (25.12 and later): SHA-256 of the key file
+sha256sum /etc/apk/keys/tailcoop.pem
+# 0b590e5e3255cfadc2e7252703ae65f9cdb92ccb1d7e64e5ee8064b0a2e30f6d
+
+# ... and of the key itself (the DER the PEM file carries), independent of how the PEM text is
+# wrapped. With the openssl-util package, or with any base64:
+openssl pkey -pubin -in /etc/apk/keys/tailcoop.pem -outform DER | sha256sum
+grep -v '^-' /etc/apk/keys/tailcoop.pem | base64 -d | sha256sum
+# 7df753de327487580116f21b85b575db692ca17890e329b6c6cdd8c866cb9dbb
+
+# opkg (23.05 / 24.10): SHA-256 of the key file
+sha256sum /etc/opkg/keys/8cb249925ce164e8
+# 80af401700034e034cbd4dc5fa922a376fd111f301087ab71a983fc8980372e8
+
+# ... and usign's fingerprint of that file, which is also its name
+usign -F -p /etc/opkg/keys/8cb249925ce164e8 | tail -n 1
+# 8cb249925ce164e8
+```
+
+A file that does not match is not the key of this repository: remove it and fetch it again over a
+connection you trust before going on.
+
 If a download is cut off (an unstable line to GitHub shows `wget: exited with error 4` or
 `unexpected end of file`), run the install command again: apk and opkg continue where they
 stopped. A package that arrived incomplete is not installed.
@@ -98,6 +128,15 @@ apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-
 opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn                                   # 23.05 / 24.10
 ```
 
+Version `0.1.1` (2026-12-15) brings the fixes of a code review of the client; how it is used does
+not change. What is different on the router: a daemon that was killed while connected (out of
+memory, `kill -9`) no longer leaves the whole router without a name resolution - it recovers on
+its next start; the DNS forwardings of the router itself are switched off only while the tunnel
+is up, and are put back when it goes down; a state file cut by a power loss no longer stops the
+daemon; removing the packages cleans up the firewall zone and keeps `/etc/tailcoop`; the web
+console answers private-network addresses only and slows down repeated failed logins. `upgrade`
+installs it over `0.1.0`; the account is kept.
+
 The account and the keys (`/etc/tailcoop/`) do not belong to the packages and stay.
 
 ## What is in this repository
@@ -119,8 +158,9 @@ package of an architecture is exactly the file whose checksum `BUILD-INFO.txt` l
 
 The client in these packages is free software. Its source code is published at
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client):
-the tag `v0.1.0` there holds the source of version `0.1.0`, and the packages here were built and
-packaged with the scripts of that tag. (The tag `v0.1.0` of this repository keeps the first
+the tag `v<version>` there holds the source of that version (`v0.1.1` is the source of the
+current packages), and the packages here were built and packaged with the scripts of that tag.
+(The tag `v0.1.0` of this repository keeps the first
 publication of `0.1.0`, made with an earlier revision of those scripts: its metadata names the
 earlier maintainer and a repository address that no longer exists.)
 
@@ -130,6 +170,8 @@ earlier maintainer and a repository address that no longer exists.)
 
 ## Integrity: what the signature covers
 
+- The **keys** are what the signatures are checked against; their out-of-band fingerprints are in
+  [Check the key before you trust it](#check-the-key-before-you-trust-it).
 - **apk**: the index `packages.adb` carries the repository's signature; apk checks it before it
   uses the index. Without the key in `/etc/apk/keys/` the feed is refused (`UNTRUSTED`).
 - **opkg**: `Packages.sig` signs the uncompressed `Packages`; without the key in

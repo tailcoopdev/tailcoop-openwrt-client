@@ -12,8 +12,11 @@ package main
 //
 // Control: one JSON line per connection on /var/run/tailcoop/tunneld.sock (root 0600):
 //
-//	{"op":"up","region":"us"} | {"op":"down"} | {"op":"status"}
+//	{"op":"up","region":"us"} | {"op":"down"} | {"op":"status"} | {"op":"ping"}
 //	→ {"ok":true,"status":{...}} | {"ok":false,"error":"..."}
+//
+// ping is the liveness probe (`tailcoop cleanup`, procd's stop hook): it is answered before the
+// daemon lock, which a connect attempt holds for as long as its fetches take.
 //
 // Protocol ops differ from clients/common/tunnelctl (the daemon owns the config fetch),
 // but the status payload is tunnelctl.Status so every client shows the same fields.
@@ -47,13 +50,14 @@ import (
 	"github.com/tailcoopdev/tailcoop-openwrt-client/common/wgconfig"
 )
 
-const version = "0.1.0"
+const version = "0.1.1"
 
 // ctl ops (see package comment).
 const (
 	opUp     = "up"
 	opDown   = "down"
 	opStatus = "status"
+	opPing   = "ping" // liveness only: answered without the daemon lock
 )
 
 type ctlReq struct {
@@ -122,22 +126,10 @@ func startMaintainLoop() {
 
 func runDaemon() error {
 	initLogger()
-	// A crash/reboot while connected may have left the DNS override behind: drop it
-	// unless the tunnel is meant to come back up (the retry loop then re-applies it).
-	if s, err := loadState(); err != nil || !s.Enabled {
-		plat.DNSRestore()
-	}
-	if err := os.MkdirAll(filepath.Dir(socketPath()), 0o755); err != nil {
+	ln, err := daemonStart()
+	if err != nil {
 		return err
 	}
-	_ = os.Remove(socketPath())
-	ln, err := net.Listen("unix", socketPath())
-	if err != nil {
-		return fmt.Errorf("listen %s: %w", socketPath(), err)
-	}
-	_ = os.Chmod(socketPath(), 0o600)
-	logf("tunneld %s listening on %s (tun %s)", version, socketPath(), ifaceName)
-
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -153,7 +145,10 @@ func runDaemon() error {
 			go handleCtl(c)
 		}
 	}()
-	if s, err := loadState(); err == nil && s.Enabled {
+	// The loop has work when the state wants a tunnel — and when the state file cannot be read:
+	// that error has to reach lastErr (the UI), and the loop has to still be there when the next
+	// sign-in rewrites the file (see maintainLoop).
+	if s, err := loadState(); (err == nil && s.Enabled) || (err != nil && !errors.Is(err, errNoState)) {
 		startMaintainLoop()
 	}
 	startWebConsole()
@@ -170,11 +165,43 @@ func runDaemon() error {
 	return nil
 }
 
+// daemonStart does what must happen before anything else in the daemon: the memory ceiling, the
+// single-instance lock, the DNS restore and the control socket. It returns the listener.
+func daemonStart() (net.Listener, error) {
+	applyMemoryLimits()
+	// Before the socket: a second daemon must not unlink the first one's socket and take over.
+	if err := acquireInstanceLock(lockPath()); err != nil {
+		return nil, err
+	}
+	// A crash, an OOM kill or a reboot while connected leaves the DNS override behind, and with
+	// it the whole box resolves through a tunnel that no longer exists: the API host included,
+	// so the retry loop's own lookups failed and nothing ever removed the override (R3P,
+	// 2026-12). The tunnel cannot be up at this point, so restore whatever the saved state
+	// says; the platform's restore is a no-op when nothing is left, and the loop re-applies the
+	// override when the tunnel comes back.
+	plat.DNSRestore()
+	if err := os.MkdirAll(filepath.Dir(socketPath()), 0o755); err != nil {
+		return nil, err
+	}
+	_ = os.Remove(socketPath())
+	ln, err := net.Listen("unix", socketPath())
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", socketPath(), err)
+	}
+	_ = os.Chmod(socketPath(), 0o600)
+	logf("tunneld %s listening on %s (tun %s)", version, socketPath(), ifaceName)
+	return ln, nil
+}
+
 var exitCh = make(chan struct{})
 
-// maintainLoop keeps a tunnel that should be up, up: retries every retryInterval while
-// enabled and down (boot before WAN, server unreachable), restarts when a tunnel never
-// completes a handshake (stale config/endpoint). Exits when disabled and down.
+// maintainLoop keeps a tunnel that should be up, up: retries while enabled and down (boot
+// before WAN, server unreachable), restarts when a tunnel never completes a handshake (stale
+// config/endpoint, clock moved backwards). Exits when disabled and down. The retry gap
+// stretches while the same failure repeats (retryBackoff); a state file it cannot read only
+// slows the loop down, since the next sign-in rewrites the file and the loop has to still be
+// there to notice. It used to return for good on a corrupt file, and the box never
+// auto-connected again until the daemon was restarted.
 const (
 	retryInterval    = 20 * time.Second
 	staleAfterSec    = 180 // seconds since last handshake → considered stale
@@ -183,26 +210,60 @@ const (
 
 func maintainLoop() {
 	defer maintaining.Store(false)
+	var (
+		backoff  retryBackoff
+		stateErr string // the last state-file error, logged once per distinct message
+	)
 	for {
+		wait := backoff.next(time.Now())
 		mu.Lock()
 		s, err := loadState()
-		if err != nil || !s.Enabled {
+		switch {
+		case errors.Is(err, errNoState):
+			// Logged out: nothing to keep up.
 			if cur == nil {
 				mu.Unlock()
 				return
 			}
 			mu.Unlock()
-		} else if cur == nil {
-			logf("maintain: tunnel should be up, starting (region=%q)", s.PreferredRegion)
-			if err := startTunnel(s); err != nil {
-				lastErr = err.Error()
-				logf("start: %v", err)
+		case err != nil:
+			// Corrupt (and no usable copy): show it, do not give up.
+			if stateErr != err.Error() {
+				logf("maintain: %v（%s）", err, tr("稍后重试；重新登录即可修复，无需重启守护进程", "retrying later; sign in again to repair, no daemon restart needed"))
+				stateErr = err.Error()
+			}
+			lastErr = err.Error()
+			wait = stateRetryInterval
+			mu.Unlock()
+		case !s.Enabled:
+			if cur == nil {
+				mu.Unlock()
+				return
 			}
 			mu.Unlock()
-		} else {
+		case cur == nil:
+			if backoff.due(time.Now()) {
+				if backoff.failures == 0 {
+					logf("maintain: tunnel should be up, starting (region=%q)", s.PreferredRegion)
+				}
+				if err := startTunnel(s); err != nil {
+					if exiting() {
+						mu.Unlock()
+						return
+					}
+					lastErr = err.Error()
+					wait = backoff.failed(err, time.Now())
+					logf("start: %v（%s %s）", err, tr("下次重试", "next attempt in"), wait)
+				} else {
+					backoff.reset()
+				}
+			}
+			mu.Unlock()
+		default:
 			st := statusLocked()
 			// Firewall restarts flush iptables, WAN events regenerate dnsmasq's resolver file:
-			// keep the platform's integration in effect while connected (no-op on OpenWrt).
+			// keep the platform's integration in effect while connected (on OpenWrt the DNS include
+			// is re-applied only when it was dropped: one file read per tick).
 			plat.Reassert(cur.cfg.Interface.DNS)
 			// Something on the router may take the TUN's address or split routes away while the
 			// tunnel itself stays up (netifd taking the device over, a network reload): a
@@ -213,17 +274,24 @@ func maintainLoop() {
 					logf("re-apply network: %v", err)
 				}
 			}
-			if st.State != "connected" {
+			if st.State == "connected" {
+				backoff.reset()
+			} else {
+				// since is the tunnel's start; a since in the future (clock moved backwards) is
+				// overdue too, see handshakeOverdue.
 				since, _ := time.Parse(time.RFC3339, st.Since)
-				if time.Since(since) > neverHandshakeIn {
-					hint := ""
-					if !clockSane() {
-						hint = "（系统时间未同步 " + time.Now().Format("2006-01-02") + "：WireGuard 握手时间戳取自系统时钟，需等 NTP 对时）"
-					}
-					logf("no handshake %s after start, restarting with fresh config%s", time.Since(since).Round(time.Second), hint)
+				if elapsed, overdue := handshakeOverdue(since, time.Now(), neverHandshakeIn); overdue && backoff.due(time.Now()) {
+					logf("no handshake %s after start, restarting with fresh config%s", elapsed.Round(time.Second), noHandshakeHint(elapsed, time.Now()))
 					if err := startTunnel(s); err != nil {
+						if exiting() {
+							mu.Unlock()
+							return
+						}
 						lastErr = err.Error()
-						logf("restart: %v", err)
+						wait = backoff.failed(err, time.Now())
+						logf("restart: %v（%s %s）", err, tr("下次重试", "next attempt in"), wait)
+					} else {
+						backoff.reset()
 					}
 				}
 			}
@@ -233,7 +301,8 @@ func maintainLoop() {
 		case <-exitCh:
 			return
 		case <-wake:
-		case <-time.After(retryInterval):
+			backoff.reset() // the user did something: back to the normal rhythm at once
+		case <-time.After(wait):
 		}
 	}
 }
@@ -243,6 +312,14 @@ func handleCtl(c net.Conn) {
 	var req ctlReq
 	if err := json.NewDecoder(bufio.NewReader(c)).Decode(&req); err != nil {
 		writeCtl(c, ctlResp{Error: "bad request: " + err.Error()})
+		return
+	}
+	// Liveness is answered before the daemon lock, on purpose: a connect attempt holds that
+	// lock for as long as its fetches take (20 s each), and `tailcoop cleanup` waiting for a
+	// `status` behind it took a live daemon for a dead one and tore down the tunnel it was
+	// building. Anything else needs the lock: it reads or changes the tunnel.
+	if req.Op == opPing {
+		writeCtl(c, ctlResp{OK: true})
 		return
 	}
 	mu.Lock()
@@ -357,14 +434,33 @@ func startTunnel(s *State) error {
 	// lookup on the router's own resolver: after a teardown it is still restarting (see
 	// waitForResolver). With a tunnel up it answers through the tunnel at once.
 	if cur == nil {
+		// First make sure that resolver is the router's own. A daemon that was killed (OOM,
+		// SIGKILL) leaves the DNS override behind: every lookup then goes into a tunnel that no
+		// longer exists, the API host included, so each retry failed before fetching and the
+		// include was never removed (R3P, 2026-12). The restore is a no-op when nothing is left.
+		plat.DNSRestore()
 		waitForResolver(s.SvcBase, resolverWait)
+		if exiting() {
+			return errExiting
+		}
 	}
 	kp, err := wgconfig.EnsureKey(keyPath())
 	if err != nil {
 		return fmt.Errorf("wg key: %w", err)
 	}
-	cfg, _, err := wgconfig.Fetch(s.SvcBase, s.Token, kp.Public, s.DeviceID, s.PreferredRegion, plat.Name())
-	if err != nil {
+	// The fetches have their own timeouts (20 s / 15 s); shutdown must not sit them out under
+	// the daemon lock (procd SIGKILLs 15 s after SIGTERM), see runUnlessExiting.
+	var (
+		cfg      *wgconfig.Config
+		fetchErr error
+	)
+	if !runUnlessExiting(func() {
+		cfg, _, fetchErr = wgconfig.Fetch(s.SvcBase, s.Token, kp.Public, s.DeviceID, s.PreferredRegion, plat.Name())
+	}) {
+		return errExiting
+	}
+	if fetchErr != nil {
+		err := fetchErr
 		var se *wgconfig.ErrServer
 		if cur != nil && !errors.As(err, &se) {
 			// The control plane could not be reached THROUGH the tunnel that is up. Its address
@@ -380,7 +476,9 @@ func startTunnel(s *State) error {
 	// daemon's lock.
 	exitsChanged := false
 	if cur == nil {
-		exitsChanged = refreshExits(s)
+		if !runUnlessExiting(func() { exitsChanged = refreshExits(s) }) {
+			return errExiting
+		}
 	}
 	uapi, err := cfg.UAPI(kp)
 	if err != nil {
@@ -390,6 +488,9 @@ func startTunnel(s *State) error {
 	// before tearing down a running tunnel, so a failure leaves the old one up.
 	if err := plat.EnsureTUN(); err != nil {
 		return fmt.Errorf("tun %s: %w", ifaceName, err)
+	}
+	if exiting() {
+		return errExiting // shutdown tears the tunnel down itself; do not start a new one
 	}
 	stopTunnel("restart")
 	g := physicalGateway()
@@ -414,9 +515,12 @@ func startTunnel(s *State) error {
 	}
 	t := &tunnel{dev: dev, bind: bind, cfg: cfg, gw: g, since: time.Now().UTC().Format(time.RFC3339)}
 	t.routeIPs = append(endpointRouteIPs(cfg.CandidateEndpoints()), dnsRouteIPs(cfg.Interface.DNS)...)
-	if err := configureNetwork(cfg, g); err != nil {
+	// Address, split routes, endpoint pins and the DNS override: everything that makes the tunnel
+	// carry traffic. Without it the tunnel showed "connected" for a whole maintain interval with
+	// no address, no routes and the WAN resolver still in charge (caught by the Merlin e2e).
+	if err := configureNetworkFn(cfg, g); err != nil {
 		dev.Close()
-		teardownNetwork(t.routeIPs, false)
+		teardownNetworkFn(t.routeIPs, false)
 		return err
 	}
 	cur = t
@@ -444,7 +548,7 @@ const resolverWait = 12 * time.Second
 // window fails its lookup. Seen on the real device against production (2026-12-11): the switch
 // dropped the tunnel, the fetch that followed got "connection refused" from [::1]:53, and the
 // tunnel only came back on the next maintain tick 20 s later. The bench mock is reached by IP,
-// so it never showed there.
+// so it never showed there. Returns early when shutdown is signalled.
 func waitForResolver(apiBase string, budget time.Duration) {
 	u, err := url.Parse(apiBase)
 	if err != nil {
@@ -459,21 +563,40 @@ func waitForResolver(apiBase string, budget time.Duration) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 		cancel()
-		if err == nil || time.Now().After(deadline) {
+		if err == nil {
 			return
 		}
-		time.Sleep(300 * time.Millisecond)
+		if time.Now().After(deadline) {
+			return
+		}
+		if !sleepUnlessExiting(300 * time.Millisecond) {
+			return
+		}
 	}
 }
+
+// teardownNetworkFn is the daemon's network teardown (split routes, resolver). A variable so the
+// daemon's tests can keep it off the machine they run on: on a developer's Mac `ip` is a sudo
+// wrapper whose password prompt stops the whole test binary (SIGTTIN: neither -timeout nor
+// SIGQUIT get through), and a Linux box running the tests as root would lose real routes.
+var teardownNetworkFn = teardownNetwork
+
+// configureNetworkFn is the daemon's network setup for a new tunnel (see configureNetwork); a
+// variable for the same reason as teardownNetworkFn.
+var configureNetworkFn = configureNetwork
 
 func stopTunnel(reason string) {
 	t := cur
 	if t == nil {
+		// Nothing to tear down, but a killed daemon may have left the split routes and the
+		// resolver override pointing into a tunnel that is gone: "down" and shutdown must still
+		// undo them (a manual down used to return here and leave the box's DNS broken).
+		teardownNetworkFn(nil, reason == "shutdown")
 		return
 	}
 	cur = nil
 	t.dev.Close() // TUN fd 关闭 → 接口消失
-	teardownNetwork(t.routeIPs, reason == "shutdown")
+	teardownNetworkFn(t.routeIPs, reason == "shutdown")
 	logf("tunnel down (%s)", reason)
 }
 
@@ -490,15 +613,23 @@ func statusLocked() *tunnelctl.Status {
 		hs, rx, tx := parseStats(sb.String())
 		st.RXBytes, st.TXBytes = rx, tx
 		if !hs.IsZero() {
-			age := int64(time.Since(hs).Seconds())
+			// A negative age (clock moved backwards) is stale, see handshakeAge.
+			age, fresh := handshakeAge(hs, time.Now())
 			st.HandshakeAgeSec = age
-			if age < staleAfterSec {
+			if fresh {
 				st.State = "connected"
 			}
 		}
 	}
 	st.Region = t.cfg.Region
 	return st
+}
+
+// daemonAlive is the liveness check for `tailcoop cleanup`: ping is answered without the daemon
+// lock, so a daemon that is busy connecting still counts as alive. False when nothing answers.
+func daemonAlive() bool {
+	_, err := callCtl(ctlReq{Op: opPing}, 3*time.Second)
+	return err == nil
 }
 
 // callCtl is the client side of the daemon socket (used by rpc/cli).

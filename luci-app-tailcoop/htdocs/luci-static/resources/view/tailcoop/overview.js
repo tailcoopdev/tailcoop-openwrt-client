@@ -41,8 +41,28 @@ function input(placeholder, type, value) {
 	return E('input', { 'type': type || 'text', 'class': 'cbi-input-text', 'placeholder': placeholder, 'value': value || '', 'style': 'min-width:240px' });
 }
 
+// safeURL: a link is opened only for an http(s) URL (or a protocol-relative one) that the account
+// service sent. Anything else - javascript:, data:, a value with control characters or
+// whitespace around it, one with a user:password@ host - is shown as text. Such a value in an
+// href runs script in the admin's LuCI session when clicked, and rpcd is root behind it. The
+// client's rpc refuses these values before they leave the daemon (safeURL in rpc.go); this is
+// the same rule on the page, so a stale page or another source cannot undo it.
+function safeURL(url) {
+	if (typeof url != 'string' || url == '' || /[\x00-\x20\x7f]/.test(url))
+		return '';
+	if (!/^(https?:\/\/|\/\/)[^\s\/?#]+/i.test(url))
+		return '';
+	if (/^(?:https?:)?\/\/[^\/?#]*@/i.test(url))
+		return '';
+	return url;
+}
+
+// link is the only place a URL from the status becomes an anchor; a refused one stays text
+// (with its value, so the admin sees what the service sent).
 function link(url, label) {
-	return E('a', { 'href': url, 'target': '_blank', 'rel': 'noopener' }, label || url);
+	if (!safeURL(url))
+		return E('span', {}, label ? [ label, ' (', url, ')' ] : url);
+	return E('a', { 'href': url, 'target': '_blank', 'rel': 'noopener noreferrer' }, label || url);
 }
 
 function errorBox(err) {

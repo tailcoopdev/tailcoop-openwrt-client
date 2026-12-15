@@ -9,6 +9,7 @@ import (
 	"compress/gzip"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -99,6 +100,17 @@ func checkClean(t *testing.T, members map[string]member) {
 	}
 }
 
+// buildRealIPK builds the tailcoop ipk the way build.sh does, from the package's real init and
+// control scripts (tailcoop/files/), with a stub binary.
+func buildRealIPK(t *testing.T, arch, out string) error {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "tailcoop")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return buildTailcoopIPK("0.1.0", "1", arch, bin, "../tailcoop/files/tailcoop.init", out)
+}
+
 func TestLuciIPKIsCleanAndReloadsRpcd(t *testing.T) {
 	src := t.TempDir()
 	for _, p := range []string{
@@ -154,16 +166,8 @@ func TestLuciIPKIsCleanAndReloadsRpcd(t *testing.T) {
 // in its own new directory was not installed while files in existing directories were.
 func TestIPKCarriesEveryDirectoryItWritesInto(t *testing.T) {
 	for name, build := range map[string]func(out string) error{
-		"luci": func(out string) error { return buildLuciIPK("0.1.0", "1", "../luci-app-tailcoop", out) },
-		"tailcoop": func(out string) error {
-			dir := t.TempDir()
-			for _, p := range []string{"tailcoop", "tailcoop.init"} {
-				if err := os.WriteFile(filepath.Join(dir, p), []byte("#!/bin/sh\n"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			return buildTailcoopIPK("0.1.0", "1", "x86_64", filepath.Join(dir, "tailcoop"), filepath.Join(dir, "tailcoop.init"), out)
-		},
+		"luci":     func(out string) error { return buildLuciIPK("0.1.0", "1", "../luci-app-tailcoop", out) },
+		"tailcoop": func(out string) error { return buildRealIPK(t, "x86_64", out) },
 	} {
 		out := filepath.Join(t.TempDir(), name+".ipk")
 		if err := build(out); err != nil {
@@ -198,13 +202,8 @@ func TestIPKCarriesEveryDirectoryItWritesInto(t *testing.T) {
 
 func TestIPKContainerIsTheOneOpkgReads(t *testing.T) {
 	dir := t.TempDir()
-	for _, p := range []string{"tailcoop", "tailcoop.init"} {
-		if err := os.WriteFile(filepath.Join(dir, p), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
 	out := filepath.Join(dir, "tailcoop.ipk")
-	if err := buildTailcoopIPK("0.1.0", "1", "x86_64", filepath.Join(dir, "tailcoop"), filepath.Join(dir, "tailcoop.init"), out); err != nil {
+	if err := buildRealIPK(t, "x86_64", out); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(out)
@@ -222,7 +221,7 @@ func TestIPKContainerIsTheOneOpkgReads(t *testing.T) {
 	}
 	// The same bytes for the same content: a feed index carries the file's hash.
 	again := filepath.Join(dir, "again.ipk")
-	if err := buildTailcoopIPK("0.1.0", "1", "x86_64", filepath.Join(dir, "tailcoop"), filepath.Join(dir, "tailcoop.init"), again); err != nil {
+	if err := buildRealIPK(t, "x86_64", again); err != nil {
 		t.Fatal(err)
 	}
 	raw2, err := os.ReadFile(again)
@@ -236,13 +235,8 @@ func TestIPKContainerIsTheOneOpkgReads(t *testing.T) {
 
 func TestTailcoopIPKIsClean(t *testing.T) {
 	dir := t.TempDir()
-	for _, p := range []string{"tailcoop", "tailcoop.init"} {
-		if err := os.WriteFile(filepath.Join(dir, p), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
 	out := filepath.Join(dir, "tailcoop.ipk")
-	if err := buildTailcoopIPK("0.1.0", "1", "mipsel_24kc", filepath.Join(dir, "tailcoop"), filepath.Join(dir, "tailcoop.init"), out); err != nil {
+	if err := buildRealIPK(t, "mipsel_24kc", out); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(out)
@@ -260,5 +254,73 @@ func TestTailcoopIPKIsClean(t *testing.T) {
 	post := tgzMembers(t, ar["./control.tar.gz"])["./postinst"]
 	if !strings.Contains(string(post.body), "/etc/init.d/tailcoop start") {
 		t.Fatalf("postinst does not start the service:\n%s", post.body)
+	}
+}
+
+// Uninstalling used to leave everything behind: no prerm / postrm in the ipk, so the daemon kept
+// running, dnsmasq kept the tunnel resolver and the firewall zone stayed in uci. The control
+// archive carries both scripts now, as clean as the data (regular files, root, under ./), and
+// they do the two halves: prerm stops the daemon and tears the tunnel down while the binary is
+// still there, postrm removes the include / zone / autostart links / runtime files in plain
+// shell - and keeps /etc/tailcoop so a reinstall finds the user signed in.
+func TestTailcoopIPKRemovalScripts(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "tailcoop.ipk")
+	if err := buildRealIPK(t, "mipsel_24kc", out); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := tgzMembers(t, ipkMembers(t, raw)["./control.tar.gz"])
+	checkClean(t, ctrl)
+	for _, name := range []string{"./prerm", "./postrm"} {
+		m := ctrl[name]
+		if m.header == nil {
+			t.Fatalf("the ipk has no %s: opkg removes the package without stopping the daemon or restoring DNS", name)
+		}
+		if m.header.Mode != 0o755 || !strings.HasPrefix(string(m.body), "#!/bin/sh\n") {
+			t.Fatalf("%s: mode %o, body:\n%s", name, m.header.Mode, m.body)
+		}
+		if !strings.Contains(string(m.body), "${IPKG_INSTROOT}") {
+			t.Fatalf("%s does not skip image builds (IPKG_INSTROOT)", name)
+		}
+	}
+	prerm, postrm := string(ctrl["./prerm"].body), string(ctrl["./postrm"].body)
+	// prerm: stop the service (procd would respawn a plain kill), then the daemon's own teardown.
+	for _, want := range []string{"/etc/init.d/tailcoop stop", "tailcoop cleanup"} {
+		if !strings.Contains(prerm, want) {
+			t.Fatalf("prerm lacks %q:\n%s", want, prerm)
+		}
+	}
+	// postrm: DNS back, firewall zone and forwardings gone, autostart links and runtime files.
+	for _, want := range []string{"/tmp/dnsmasq*/tailcoop.conf", "/etc/init.d/dnsmasq restart", "delete firewall.tailcoop", "/etc/init.d/firewall reload", "/etc/rc.d/S*tailcoop", "/var/run/tailcoop"} {
+		if !strings.Contains(postrm, want) {
+			t.Fatalf("postrm lacks %q:\n%s", want, postrm)
+		}
+	}
+	// User state survives the removal (reinstall restores it); the trade-off is written down.
+	if strings.Contains(postrm, "rm -rf /etc/tailcoop") || !strings.Contains(postrm, "/etc/tailcoop is KEPT") {
+		t.Fatalf("postrm must keep /etc/tailcoop and say so:\n%s", postrm)
+	}
+	// The ipk and the apk carry the same script text (apk-mkpkg.sh reads the same files).
+	for name, body := range map[string]string{"../tailcoop/files/tailcoop.prerm": prerm, "../tailcoop/files/tailcoop.postrm": postrm} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != body {
+			t.Fatalf("%s differs from the ipk's copy", name)
+		}
+	}
+}
+
+// The maintainer scripts run under busybox ash on the router: at least make sure they parse.
+func TestControlScriptsParse(t *testing.T) {
+	for _, name := range []string{"../tailcoop/files/tailcoop.init", "../tailcoop/files/tailcoop.prerm", "../tailcoop/files/tailcoop.postrm"} {
+		if out, err := exec.Command("sh", "-n", name).CombinedOutput(); err != nil {
+			t.Fatalf("sh -n %s: %v: %s", name, err, out)
+		}
 	}
 }

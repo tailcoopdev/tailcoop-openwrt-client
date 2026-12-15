@@ -58,9 +58,9 @@ type statusOut struct {
 func legalLinks(svc string) []legalLink {
 	base := strings.TrimSuffix(svcBase(svc), "/")
 	return []legalLink{
-		{tr("服务条款", "Terms of Service"), base + "/pay/terms"},
-		{tr("隐私政策", "Privacy Policy"), base + "/pay/privacy"},
-		{tr("退款政策", "Refund Policy"), base + "/pay/refund"},
+		{tr("服务条款", "Terms of Service"), safeURL(base + "/pay/terms")},
+		{tr("隐私政策", "Privacy Policy"), safeURL(base + "/pay/privacy")},
+		{tr("退款政策", "Refund Policy"), safeURL(base + "/pay/refund")},
 	}
 }
 
@@ -209,6 +209,7 @@ func rpcDispatch(cmd, arg string) any {
 		var a struct {
 			Email       string `json:"email"`
 			AcceptTerms bool   `json:"acceptTerms"`
+			Svc         string `json:"svc"` // optional: another control plane (tests, self-hosted); empty = the default
 		}
 		if err := decodeJSONArg(arg, &a); err != nil {
 			out = failOut(err)
@@ -222,7 +223,7 @@ func rpcDispatch(cmd, arg string) any {
 			out = failOut(errors.New(tr("请输入邮箱地址", "Please enter an email address")))
 			break
 		}
-		exp, err := emailRequest("", a.Email)
+		exp, err := emailRequest(a.Svc, a.Email)
 		if err != nil {
 			out = failOut(err)
 			break
@@ -280,8 +281,10 @@ func rpcDispatch(cmd, arg string) any {
 			out = failOut(err)
 			break
 		}
+		// safeURL: the service's link is rendered as an href by two admin pages (LuCI, the console);
+		// a scheme other than http(s) would run script in the admin's session when clicked.
 		out = map[string]any{"ok": true, "deviceCode": st.DeviceCode, "userCode": st.UserCode,
-			"verificationUrl": st.VerificationURL, "expiresIn": st.ExpiresIn, "interval": st.Interval}
+			"verificationUrl": safeURL(st.VerificationURL), "expiresIn": st.ExpiresIn, "interval": st.Interval}
 	case "login-device-poll":
 		var a struct {
 			DeviceCode  string `json:"deviceCode"`
@@ -468,7 +471,7 @@ func rpcDispatch(cmd, arg string) any {
 			break
 		}
 		m := map[string]any{"ok": true, "redeemEnabled": cfg.RedeemEnabled, "billingMode": cfg.BillingMode,
-			"telegram": cfg.Telegram, "guide": common.BuyGuide(cfg), "buyUrl": common.BuyURL(cfg)}
+			"telegram": cfg.Telegram, "guide": common.BuyGuide(cfg), "buyUrl": safeURL(common.BuyURL(cfg))}
 		// The catalogue is what the bot sells. When it cannot be read the purchase entry
 		// (buy link + redeem box) has to stay usable all the same.
 		if plans, perr := common.FetchPlans(s.SvcBase, s.Token); perr == nil {
@@ -571,7 +574,9 @@ func rpcLogs(n int) []string {
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
-	return lines
+	// Addresses in the log (written before the masking of the label, or by a caller that
+	// formats it itself) are masked before they leave the box.
+	return redactLines(lines)
 }
 
 func splitLines(s string) []string {
@@ -643,6 +648,8 @@ func doctorChecks() []check {
 	add(tr("tunneld 守护进程", "tunneld daemon"), derr == nil, map[bool]string{true: tr("运行中", "Running"), false: tr("不可达：", "Unreachable: ") + plat.DaemonStartHint()}[derr == nil])
 	logged := loggedIn()
 	add(tr("登录态", "Sign-in"), logged, map[bool]string{true: tr("已登录", "Signed in"), false: tr("未登录", "Not signed in")}[logged])
+	// Platform checks beyond the base image's contract (flow offloading, left-over config).
+	cs = append(cs, ExtraDoctorChecks()...)
 	return cs
 }
 

@@ -7,6 +7,8 @@
 // prebuilt-binary tarball the SDK package Makefile downloads (tailcoop-<version>-bin.tar.gz).
 //
 //	mkpkg ipk    -version 0.1.0 -arch x86_64 -bin dist/tailcoop-amd64 -init tailcoop/files/tailcoop.init -out dist/tailcoop_0.1.0-1_x86_64.ipk
+//	          (prerm / postrm are read next to the init script: tailcoop/files/tailcoop.prerm,
+//	           tailcoop/files/tailcoop.postrm; -prerm / -postrm override the paths)
 //	mkpkg luci   -version 0.1.0 -src luci-app-tailcoop -out dist/luci-app-tailcoop_0.1.0-1_all.ipk
 //	mkpkg i18n   -version 0.1.0 -lang zh-cn -label '简体中文 (Simplified Chinese)' -po luci-app-tailcoop/po/zh-cn/tailcoop.po -out dist/luci-i18n-tailcoop-zh-cn_0.1.0-1_all.ipk -root-out dist/i18n-root
 //	          (-root-out: the package's file tree, so apk-mkpkg.sh packs the very same files)
@@ -53,6 +55,8 @@ func main() {
 	arch := fs.String("arch", "", "OpenWrt Architecture (ipk)")
 	bin := fs.String("bin", "", "client binary (ipk: installed as /usr/bin/tailcoop; ksp: bin/tailcoop)")
 	init := fs.String("init", "", "procd init script (ipk)")
+	prerm := fs.String("prerm", "", "pre-removal script (ipk; default: tailcoop.prerm next to -init)")
+	postrm := fs.String("postrm", "", "post-removal script (ipk; default: tailcoop.postrm next to -init)")
 	src := fs.String("src", "", "source dir (luci: luci-app-tailcoop; ksp: ksp-plugin/tailcoop)")
 	dir := fs.String("dir", "", "directory holding tailcoop-<goarch> binaries (bintar)")
 	platform := fs.String("platform", "", "koolcenter platform tag written to .valid, e.g. hnd (ksp)")
@@ -69,7 +73,7 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "ipk":
-		err = buildTailcoopIPK(*ver, *release, *arch, *bin, *init, *out)
+		err = buildTailcoopIPKWith(*ver, *release, *arch, *bin, *init, *prerm, *postrm, *out)
 	case "luci":
 		err = buildLuciIPK(*ver, *release, *src, *out)
 	case "lmo":
@@ -91,6 +95,17 @@ func main() {
 }
 
 func buildTailcoopIPK(ver, release, arch, bin, init, out string) error {
+	return buildTailcoopIPKWith(ver, release, arch, bin, init, "", "", out)
+}
+
+// buildTailcoopIPKWith is buildTailcoopIPK with the removal scripts given explicitly; empty
+// prerm / postrm mean the files next to the init script, where the package keeps them.
+//
+// Lifecycle: postinst enables and starts the service; prerm stops the daemon and tears the
+// tunnel down while the binary is still installed (opkg/apk run postrm after the files are
+// gone); postrm removes the dnsmasq include, the firewall zone, the autostart links and the
+// /tmp and /var/run leftovers, and keeps /etc/tailcoop (user state, see the script).
+func buildTailcoopIPKWith(ver, release, arch, bin, init, prerm, postrm, out string) error {
 	if arch == "" || bin == "" || init == "" {
 		return fmt.Errorf("ipk needs -arch, -bin, -init")
 	}
@@ -99,6 +114,20 @@ func buildTailcoopIPK(ver, release, arch, bin, init, out string) error {
 		return err
 	}
 	ini, err := os.ReadFile(init)
+	if err != nil {
+		return err
+	}
+	if prerm == "" {
+		prerm = filepath.Join(filepath.Dir(init), "tailcoop.prerm")
+	}
+	if postrm == "" {
+		postrm = filepath.Join(filepath.Dir(init), "tailcoop.postrm")
+	}
+	pre, err := readControlScript(prerm, "prerm")
+	if err != nil {
+		return err
+	}
+	post, err := readControlScript(postrm, "postrm")
 	if err != nil {
 		return err
 	}
@@ -114,7 +143,24 @@ func buildTailcoopIPK(ver, release, arch, bin, init, out string) error {
 	control := fmt.Sprintf("Package: tailcoop\nVersion: %s-%s\nDepends: kmod-tun, ip-full, ca-bundle, dnsmasq\nProvides: tailcoop\nSection: net\nArchitecture: %s\nInstalled-Size: %d\nMaintainer: %s\nDescription: TailCoop VPN client (userspace WireGuard + router integration)\n  Static multi-call binary (tunneld / rpc / cli) on wireguard-go with the wgbind\n  obfuscation layer; split routes keep LAN direct, dnsmasq upstream follows the tunnel,\n  masquerading firewall zone for LAN clients, procd service with unattended reconnect.\n",
 		ver, release, arch, (len(b)+4095)/4096*4, maintainer)
 	postinst := "#!/bin/sh\n[ -n \"$IPKG_INSTROOT\" ] || {\n\tchmod 0700 /etc/tailcoop 2>/dev/null\n\t/etc/init.d/tailcoop enable\n\t/etc/init.d/tailcoop start\n}\n"
-	return writeIPK(out, data, control, postinst)
+	return writeIPK(out, data, control,
+		fileEntry{name: "postinst", data: []byte(postinst), mode: 0o755},
+		fileEntry{name: "prerm", data: pre, mode: 0o755},
+		fileEntry{name: "postrm", data: post, mode: 0o755},
+	)
+}
+
+// readControlScript reads a maintainer script as the package ships it (shebang kept: opkg runs
+// it through /bin/sh, apk's wrapper appends it after its own header).
+func readControlScript(path, name string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s script: %w", name, err)
+	}
+	if len(b) == 0 || !strings.HasPrefix(string(b), "#!") {
+		return nil, fmt.Errorf("%s script %s: must start with a shebang", name, path)
+	}
+	return b, nil
 }
 
 // luciPostinst is what luci.mk gives every LuCI package: drop the LuCI caches and make rpcd
@@ -152,19 +198,20 @@ func buildLuciIPK(ver, release, src, out string) error {
 	sort.Slice(data, func(i, j int) bool { return data[i].name < data[j].name })
 	control := fmt.Sprintf("Package: luci-app-tailcoop\nVersion: %s-%s\nDepends: luci-base, tailcoop, rpcd-mod-file\nSection: luci\nArchitecture: all\nMaintainer: %s\nDescription: LuCI app for the TailCoop VPN client\n  Login (email code / account device code / token), connect switch, exit region,\n  usage, activation codes, diagnostics and logs.\n",
 		ver, release, maintainer)
-	return writeIPK(out, data, control, luciPostinst)
+	return writeIPK(out, data, control, fileEntry{name: "postinst", data: []byte(luciPostinst), mode: 0o755})
 }
 
-func writeIPK(out string, data []fileEntry, control, postinst string) error {
+// writeIPK assembles the package: data.tar.gz (every directory a file is written into
+// included), control.tar.gz (control, the maintainer scripts in the given order, md5sums) and
+// the outer tar that ipkg-build writes since 23.05.
+func writeIPK(out string, data []fileEntry, control string, scripts ...fileEntry) error {
 	data = withParentDirs(data)
 	dataTgz, err := tgz(data, true)
 	if err != nil {
 		return err
 	}
 	ctrl := []fileEntry{{name: "control", data: []byte(control), mode: 0o644}}
-	if postinst != "" {
-		ctrl = append(ctrl, fileEntry{name: "postinst", data: []byte(postinst), mode: 0o755})
-	}
+	ctrl = append(ctrl, scripts...)
 	// md5sums over data files (opkg verifies when present).
 	var md bytes.Buffer
 	for _, f := range data {

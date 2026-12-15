@@ -56,6 +56,33 @@ opkg update
 opkg install luci-app-tailcoop luci-i18n-tailcoop-zh-cn
 ```
 
+### 信任密钥之前先核对
+
+密钥和软件包是从同一个地址下载的，单凭它本身什么都证明不了：密钥错了或被替换了，它只会照样签发拿给它的任何东西。
+所以两个密钥文件的指纹写在这里（下载渠道之外）。第一次执行 `apk update` / `opkg update` 之前，先在路由器上比对：
+
+```sh
+# apk（25.12 及以上）：密钥文件的 SHA-256
+sha256sum /etc/apk/keys/tailcoop.pem
+# 0b590e5e3255cfadc2e7252703ae65f9cdb92ccb1d7e64e5ee8064b0a2e30f6d
+
+# ……以及密钥本身的指纹（PEM 文件里装的那段 DER），与 PEM 的换行方式无关。装有 openssl-util 包时：
+openssl pkey -pubin -in /etc/apk/keys/tailcoop.pem -outform DER | sha256sum
+# 没有 openssl 也行，用任意 base64：
+grep -v '^-' /etc/apk/keys/tailcoop.pem | base64 -d | sha256sum
+# 7df753de327487580116f21b85b575db692ca17890e329b6c6cdd8c866cb9dbb
+
+# opkg（23.05 / 24.10）：密钥文件的 SHA-256
+sha256sum /etc/opkg/keys/8cb249925ce164e8
+# 80af401700034e034cbd4dc5fa922a376fd111f301087ab71a983fc8980372e8
+
+# ……以及 usign 给这个文件的指纹，也就是它的文件名
+usign -F -p /etc/opkg/keys/8cb249925ce164e8 | tail -n 1
+# 8cb249925ce164e8
+```
+
+对不上的文件就不是本仓库的密钥：删掉它，换一条你信任的线路重新下载，再继续。
+
 下载中途被断（到 GitHub 的线路不稳时会出现 `wget: exited with error 4` 或 `unexpected end of file`）：
 重新执行安装命令即可，apk 和 opkg 会从没装完的地方继续；没下载完整的包不会被当成已安装。
 
@@ -87,6 +114,12 @@ apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-
 opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn                                   # 23.05 / 24.10
 ```
 
+`0.1.1`（2026-12-15）是代码审查后的修复版，使用方式没有变化。路由器上不同的是：守护进程在连接中被杀
+（内存不足、`kill -9`）后，不会再让整台路由器失去域名解析，下次启动即恢复；路由器自己的 DNS 转发只在
+隧道连通期间被停用，断开后原样恢复；被断电截断的状态文件不会再让守护进程停止工作；卸载软件包会清理
+防火墙区并保留 `/etc/tailcoop`；网页控制台只应答私网地址，并限制连续登录失败。`upgrade` 会从 `0.1.0`
+升级上来，账号保留。
+
 账号与密钥（`/etc/tailcoop/`）不属于任何包，会保留。
 
 ## 仓库内容
@@ -108,7 +141,7 @@ LICENSE                 客户端的许可证（GNU 通用公共许可证第 2 �
 
 包里的客户端是自由软件，源码发布在
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client)：
-版本 `0.1.0` 的源码即其中的标签 `v0.1.0`，这里的包就是用该标签的脚本由这份源码构建、打包的。
+各版本的源码即其中的同名标签（当前包对应 `v0.1.1`），这里的包就是用该标签的脚本由这份源码构建、打包的。
 （本仓库的标签 `v0.1.0` 保留的是 0.1.0 的首次发布，当时用的是这些脚本的较早版本：包的元数据
 里是旧的维护者和一个已不存在的仓库地址。）
 
@@ -118,6 +151,7 @@ LICENSE                 客户端的许可证（GNU 通用公共许可证第 2 �
 
 ## 完整性：签名覆盖了什么
 
+- **密钥**是签名校验的依据，它的带外指纹见[「信任密钥之前先核对」](#信任密钥之前先核对)。
 - **apk**：索引 `packages.adb` 带本源签名，apk 校验通过才会使用索引。`/etc/apk/keys/` 里没有密钥时
   整个源被拒绝（`UNTRUSTED`）。
 - **opkg**：`Packages.sig` 签的是未压缩的 `Packages`；`/etc/opkg/keys/` 里没有密钥时列表被丢弃

@@ -386,5 +386,5 @@ func buildI18nIPK(ver, release, lang, label, poPath, out, rootOut string) error 
 			return err
 		}
 	}
-	return writeIPK(out, data, control, i18nPostinst)
+	return writeIPK(out, data, control, fileEntry{name: "postinst", data: []byte(i18nPostinst), mode: 0o755})
 }

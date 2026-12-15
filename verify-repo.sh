@@ -22,8 +22,15 @@
 # (3) the files are
 # where the packages put them - an earlier ipk container format installed packages with no file
 # at all, which only a check of the files catches - the language pack registered its language,
-# the client binary is the built one, and the client answers in the language it is asked in.
+# the client binary is the built one, and the client answers in the language it is asked in;
+# (4) 25.12 and 24.10, x86_64: a copy of the feed with one byte of the tailcoop package changed,
+# served under the genuine, unchanged signed index, is refused - the signature covers the
+#     package's checksum, so a mirror that was tampered with (or just broke) cannot slip a
+#     different binary in. Nothing comes from the Internet for that: the copy is served by a
+#     second httpd on the throwaway network, and the containers already hold the dependencies.
 #
+# Before any container: the package recipe stops without the binary hash (tailcoop/hash.mk), and
+# the install documents name the fingerprints of the keys this tree ships.
 # The containers are this script's own (fixed names, as ../e2e/run.sh does with owrt/wgmock).
 set -eu
 cd "$(dirname "$0")"
@@ -43,6 +50,7 @@ done
 
 NET=tc-rel
 HTTP=tc-rel-http
+TAMPER_HTTP=tc-rel-tamper
 IMG_2512=${IMG_2512:-openwrt/rootfs:x86-64-25.12.6}
 IMG_2512_ARM8=${IMG_2512_ARM8:-openwrt/rootfs:armsr-armv8-25.12.6}
 IMG_2410=${IMG_2410:-openwrt/rootfs:x86-64-24.10.8}
@@ -54,11 +62,12 @@ FP=$(ls "$REPO/keys" | grep -E '^[0-9a-f]{16}$' || true)
 [ -n "$FP" ] || { echo "no opkg key (16 hex digits) in $REPO/keys" >&2; exit 2; }
 
 cleanup() {
-	docker rm -f $HTTP tc-rel-2512 tc-rel-2512-arm8 tc-rel-2410 tc-rel-2305 >/dev/null 2>&1 || true
+	docker rm -f $HTTP $TAMPER_HTTP tc-rel-2512 tc-rel-2512-arm8 tc-rel-2410 tc-rel-2305 >/dev/null 2>&1 || true
 	docker network rm "$NET" >/dev/null 2>&1 || true
 }
 # On failure keep the containers for inspection (docker exec tc-rel-2512 ...).
-trap 'rc=$?; if [ "$rc" = 0 ] && [ "$KEEP" = 0 ]; then cleanup; else echo "containers kept for inspection (rc=$rc)"; fi' EXIT
+TAMPER=
+trap 'rc=$?; [ -n "$TAMPER" ] && rm -rf "$TAMPER"; if [ "$rc" = 0 ] && [ "$KEEP" = 0 ]; then cleanup; else echo "containers kept for inspection (rc=$rc)"; fi' EXIT
 # A failed run keeps its containers; they are this script's own, so the next run takes the names back.
 cleanup
 
@@ -83,6 +92,63 @@ refused_in() { # refused_in <container> "label" -- script : the command has to f
 		fail "$label: the command succeeded"
 	fi
 	echo "ok: $label"
+}
+
+# ---- host-side checks: the recipe, the binary hash, the documents ----
+
+# makefile_guard runs the recipe's Build/Configure as the SDK would, with the make variables
+# substituted: this is the block that refuses to build without the hash of the binary tarball.
+makefile_guard() { # makefile_guard <TAILCOOP_BIN_SHA256> <TAILCOOP_ALLOW_UNVERIFIED_BIN>
+	sed -n '/^define Build\/Configure/,/^endef/p' tailcoop/Makefile | sed '1d;$d' \
+		| sed -e "s|\$(TAILCOOP_BIN_SHA256)|$1|" -e "s|\$(TAILCOOP_ALLOW_UNVERIFIED_BIN)|$2|" | sh -s
+}
+
+step "package recipe: no build without the hash of the binary tarball"
+[ -f tailcoop/hash.mk ] || fail "tailcoop/hash.mk is missing (build.sh writes it)"
+BIN_SHA=$(sed -nE 's/^TAILCOOP_BIN_SHA256:=([0-9a-f]{64})$/\1/p' tailcoop/hash.mk)
+[ -n "$BIN_SHA" ] || fail "tailcoop/hash.mk does not hold a 64-hex TAILCOOP_BIN_SHA256: $(cat tailcoop/hash.mk)"
+[ "$BIN_SHA" = "$(shasum -a 256 "dist/tailcoop-$VERSION-bin.tar.gz" | cut -d' ' -f1)" ] \
+	|| fail "tailcoop/hash.mk names $BIN_SHA, which is not the hash of dist/tailcoop-$VERSION-bin.tar.gz"
+# The public source tree carries hash.mk (the hash of a published file) and must not ignore it.
+# The two files are this repository's (the tree that exports); the exported tree does not have them.
+if [ -f publish/export.py ]; then
+	grep -q '^/tailcoop/hash.mk$' publish/public/gitignore && fail "publish/public/gitignore still ignores tailcoop/hash.mk"
+	grep -q 'tailcoop/hash.mk' publish/export.py || fail "publish/export.py does not export tailcoop/hash.mk"
+fi
+makefile_guard "" "" 2>/dev/null && fail "the recipe builds with an empty TAILCOOP_BIN_SHA256"
+echo "ok: an empty hash stops the build"
+makefile_guard "" 1 || fail "TAILCOOP_ALLOW_UNVERIFIED_BIN=1 does not let an explicit local build through"
+echo "ok: TAILCOOP_ALLOW_UNVERIFIED_BIN=1 is the explicit way out"
+makefile_guard "$BIN_SHA" "" || fail "the recipe refuses the released hash"
+echo "ok: the released hash builds"
+
+step "install documents name the fingerprints of the keys this tree ships"
+for k in tailcoop.pem "$FP"; do
+	sum=$(shasum -a 256 "$REPO/keys/$k" | cut -d' ' -f1)
+	for doc in README.md README.zh-cn.md; do
+		grep -qF "$sum" "$REPO/$doc" \
+			|| fail "$REPO/$doc does not name the SHA-256 of keys/$k ($sum): the out-of-band fingerprints are stale"
+	done
+	echo "ok: keys/$k  $sum"
+done
+
+flip_byte() { # flip_byte <file>: change exactly one byte in the middle of the file
+	f=$1
+	size=$(stat -f %z "$f" 2>/dev/null || stat -c %s "$f")
+	off=$((size / 2))
+	b=$(dd if="$f" bs=1 skip="$off" count=1 2>/dev/null | od -An -tu1 | tr -d ' \n')
+	printf "\\$(printf '%03o' $(((b + 1) % 256)))" | dd of="$f" bs=1 seek="$off" conv=notrunc 2>/dev/null
+}
+
+tampered_feed() { # tampered_feed <apk|opkg>: copy the x86_64 feed, change one byte of the tailcoop package
+	mkdir -p "$TAMPER/$1"
+	cp -R "$REPO/$1/$ARCH" "$TAMPER/$1/"
+	# the directory is named after the package manager, the file after the package format
+	case $1 in apk) ext=apk ;; opkg) ext=ipk ;; *) fail "tampered_feed: $1" ;; esac
+	pkg=$(ls "$TAMPER/$1/$ARCH"/tailcoop*."$ext")
+	flip_byte "$pkg"
+	cmp -s "$pkg" "$REPO/$1/$ARCH/$(basename "$pkg")" && fail "flip_byte left $pkg unchanged"
+	echo "  tampered: $1/$ARCH/$(basename "$pkg")"
 }
 
 # One apk generation: the index signature decides whether the feed exists at all.
@@ -186,16 +252,54 @@ opkg_feed() { # opkg_feed <container>
 	installed_ok "$c" "$SHA"
 }
 
+# One opkg generation, after the signed install: a package replaced under the unchanged signed
+# list is refused (the SHA256sum in the list is what opkg checks the download against).
+opkg_tamper() { # opkg_tamper <container>
+	c=$1
+	pkg=$(basename "$(ls "$TAMPER/opkg/$ARCH"/tailcoop_*_"$ARCH".ipk)")
+	ctr "$c" "sed -i 's|http://$HTTP/|http://$TAMPER_HTTP/|' /etc/opkg/customfeeds.conf"
+	expect_in "$c" "the signed list of the tampered copy is still accepted" "Signature check passed" -- 'opkg update'
+	expect_in "$c" "the server hands out the changed bytes" "$(shasum -a 256 "$TAMPER/opkg/$ARCH/$pkg" | cut -d' ' -f1)" -- \
+		"wget -qO- http://$TAMPER_HTTP/opkg/$ARCH/$pkg | sha256sum"
+	refused_in "$c" "the changed package is refused" -- 'opkg install --force-reinstall tailcoop'
+	expect_in "$c" "and opkg says why" "mismatch" -- 'opkg install --force-reinstall tailcoop 2>&1 || true'
+	# opkg removes the installed package before it downloads the replacement it was asked to
+	# reinstall (24.10.8: "Removing package tailcoop from root..." comes first), so a refused
+	# --force-reinstall can leave no client behind; apk keeps the installed one, and a plain
+	# `opkg upgrade` downloads first and keeps it. What must never happen is the changed file
+	# being what is installed.
+	expect_in "$c" "the signed client is what is installed, or nothing - never the changed one" ok -- \
+		"if [ -e /usr/bin/tailcoop ] && ! sha256sum /usr/bin/tailcoop | grep -q $SHA; then exit 1; fi; echo ok"
+}
+
 step "repository on a plain HTTP server (what a GitHub raw URL is as well)"
 docker network create "$NET" >/dev/null
 docker run -d --name "$HTTP" --network "$NET" -v "$REPO":/www:ro busybox httpd -f -p 80 -h /www >/dev/null
 expect_in "$HTTP" "served" "TailCoop OpenWrt packages" -- "wget -qO- http://127.0.0.1/BUILD-INFO.txt"
+
+# The tampered copies of the x86_64 feeds (one byte of each tailcoop package changed) on a second
+# httpd of the same network: what a mirror that was tampered with serves under the genuine index.
+TAMPER=$(mktemp -d)
+tampered_feed apk
+tampered_feed opkg
+docker run -d --name "$TAMPER_HTTP" --network "$NET" -v "$TAMPER":/www:ro busybox httpd -f -p 80 -h /www >/dev/null
 
 # ---- 25.12: apk ----
 step "25.12 (apk, x86_64): the index signature decides"
 docker run -d --privileged --platform linux/amd64 --name tc-rel-2512 --network "$NET" "$IMG_2512" sleep infinity >/dev/null
 expect_in tc-rel-2512 "stock image" "25.12" -- 'cat /etc/openwrt_release'
 apk_feed tc-rel-2512 "$ARCH" "$SHA"
+
+step "25.12 (apk): a package replaced under the unchanged signed index is refused"
+pkg=$(basename "$(ls "$TAMPER/apk/$ARCH"/tailcoop-*.apk)")
+ctr tc-rel-2512 "echo 'http://$TAMPER_HTTP/apk/$ARCH/packages.adb' > /etc/apk/repositories.d/tailcoop.list"
+expect_in tc-rel-2512 "the signed index of the tampered copy is still accepted" "OK:" -- 'apk update'
+expect_in tc-rel-2512 "the server hands out the changed bytes" "$(shasum -a 256 "$TAMPER/apk/$ARCH/$pkg" | cut -d' ' -f1)" -- \
+	"wget -qO- http://$TAMPER_HTTP/apk/$ARCH/$pkg | sha256sum"
+# The genuine package of the first installation must not come from a cache this time.
+ctr tc-rel-2512 'rm -rf /etc/apk/cache /var/cache/apk /tmp/cache/apk 2>/dev/null'
+refused_in tc-rel-2512 "the changed package is refused" -- 'apk fix --reinstall tailcoop'
+expect_in tc-rel-2512 "the installed client is still the signed one" "$SHA" -- 'sha256sum /usr/bin/tailcoop'
 
 step "25.12 (apk, arm64): the same through the stock armv8 image"
 docker run -d --privileged --name tc-rel-2512-arm8 --network "$NET" "$IMG_2512_ARM8" sleep infinity >/dev/null
@@ -207,12 +311,16 @@ step "24.10 (opkg): Packages.sig decides"
 docker run -d --privileged --platform linux/amd64 --name tc-rel-2410 --network "$NET" "$IMG_2410" sleep infinity >/dev/null
 expect_in tc-rel-2410 "stock image" "24.10" -- 'cat /etc/openwrt_release'
 opkg_feed tc-rel-2410
+step "24.10 (opkg): a package replaced under the unchanged signed list is refused"
+opkg_tamper tc-rel-2410
 
 # ---- 23.05: opkg ----
 step "23.05 (opkg): the oldest release still in use"
 docker run -d --privileged --platform linux/amd64 --name tc-rel-2305 --network "$NET" "$IMG_2305" sleep infinity >/dev/null
 expect_in tc-rel-2305 "stock image" "23.05" -- 'cat /etc/openwrt_release'
 opkg_feed tc-rel-2305
+step "23.05 (opkg): a package replaced under the unchanged signed list is refused"
+opkg_tamper tc-rel-2305
 
 echo
 echo "ALL REPOSITORY CHECKS PASSED"

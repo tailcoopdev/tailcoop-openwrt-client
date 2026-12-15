@@ -18,10 +18,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tailcoopdev/tailcoop-openwrt-client/common"
@@ -31,6 +33,9 @@ import (
 const (
 	stateFile = "state.json"
 	keyFile   = "wg.key"
+	// stateBackup is the previous good copy saveState keeps next to the main file; loadState
+	// falls back to it when a power cut left the main file empty or half written.
+	stateBackup = ".bak"
 )
 
 // State is the router's persistent device state (/etc/tailcoop/state.json, 0600).
@@ -70,11 +75,59 @@ func socketPath() string {
 	return "/var/run/tailcoop/tunneld.sock"
 }
 
+// errNoState is what loadState returns without a state file: not signed in (the message is the
+// platform's login hint). The maintain loop ends on it, unlike on a corrupt file.
+var errNoState = errors.New(plat.LoginHint())
+
 func loadState() (*State, error) {
-	b, err := os.ReadFile(statePath())
+	main := statePath()
+	b, err := os.ReadFile(main)
 	if err != nil {
-		return nil, errors.New(plat.LoginHint())
+		// No main file means logged out: never fall back to the copy here, a logout removes the
+		// main file and the leftover copy must not bring the account back.
+		if errors.Is(err, fs.ErrNotExist) {
+			dropOrphanStateBackup()
+			return nil, errNoState
+		}
+		// Unreadable is not logged out: the maintain loop ends on errNoState, and a permission
+		// or I/O error must reach the log and lastErr instead of ending it in silence.
+		return nil, fmt.Errorf("%s: %w", tr("设备态读取失败", "Device state cannot be read"), err)
 	}
+	s, perr := parseState(b)
+	if perr == nil {
+		return s, nil
+	}
+	// A power cut under the old in-place write left the main file empty or half written. The
+	// previous good copy is the way back in: without it the maintain loop of a box that
+	// auto-connects at boot had nothing to start from, for good.
+	bak, berr := os.ReadFile(main + stateBackup)
+	if berr != nil {
+		return nil, fmt.Errorf("%w（%s）", perr, tr("且没有可用的上一份副本", "and no usable previous copy"))
+	}
+	s, berr = parseState(bak)
+	if berr != nil {
+		return nil, fmt.Errorf("%w（%s: %v）", perr, tr("上一份副本也不可用", "the previous copy is unusable too"), berr)
+	}
+	if stateFallbackLogged.CompareAndSwap(false, true) {
+		logf("state: %s is unusable (%v), using the previous copy %s%s", stateFile, perr, stateFile, stateBackup)
+	}
+	return s, nil
+}
+
+// stateFallbackLogged keeps the fallback to one log line per process: the daemon re-reads the
+// state every few seconds.
+var stateFallbackLogged atomic.Bool
+
+// dropOrphanStateBackup removes a leftover copy whose main file is gone: it still holds the
+// credentials of an account that is logged out.
+func dropOrphanStateBackup() {
+	if err := os.Remove(statePath() + stateBackup); err == nil {
+		logf("state: removed an orphaned %s%s (no %s)", stateFile, stateBackup, stateFile)
+	}
+}
+
+// parseState decodes a state file and checks it is usable (token + service address).
+func parseState(b []byte) (*State, error) {
 	var s State
 	if err := json.Unmarshal(b, &s); err != nil {
 		return nil, fmt.Errorf("%s: %w", tr("设备态损坏", "Device state is corrupt"), err)
@@ -99,7 +152,67 @@ func saveState(s *State) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(statePath(), data, 0o600)
+	main := statePath()
+	// Keep the last good copy before replacing the main file. Only a main file that is complete
+	// counts, so a corrupt one never overwrites the copy that is the way back in; failing to
+	// write the copy is no reason not to write the new state.
+	if old, err := os.ReadFile(main); err == nil {
+		if _, perr := parseState(old); perr == nil {
+			if err := writeFileAtomic(main+stateBackup, old, 0o600); err != nil {
+				logf("state: keeping the previous copy: %v", err)
+			}
+		}
+	}
+	// These boxes lose power without warning: the main file is replaced whole or not at all.
+	return writeFileAtomic(main, data, 0o600)
+}
+
+// writeFileAtomic replaces path with data in the way a power cut leaves intact: a neighbour
+// file, fsync, rename over, then the directory entry itself (best effort: not every filesystem
+// lets a directory be opened for fsync).
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		if tmpName != "" {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	tmpName = ""
+	syncDir(dir)
+	return nil
+}
+
+// syncDir flushes the directory entry so the rename survives a power cut.
+func syncDir(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	_ = d.Sync()
+	_ = d.Close()
 }
 
 // mutateState loads, applies f and persists atomically enough for a single daemon.
@@ -112,11 +225,28 @@ func mutateState(f func(*State)) error {
 	return saveState(s)
 }
 
-// clearState logs out: removes credentials + key (the daemon must already be down).
+// clearState logs out: removes credentials (+ their previous copy) and the key. The daemon must
+// already be down. Whatever could not be removed is reported — the first real error, then
+// anything still on disk — instead of answering nil for a box that only looks logged out.
 func clearState() error {
-	_ = os.Remove(statePath())
-	_ = os.Remove(keyPath())
-	return nil
+	paths := []string{statePath(), statePath() + stateBackup, keyPath()}
+	var first error
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+			first = err
+		}
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil {
+			if first == nil {
+				first = fmt.Errorf("%s: %s", tr("退出登录后仍未删除", "still present after logout"), p)
+			}
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 func (s *State) regionLabel() string {

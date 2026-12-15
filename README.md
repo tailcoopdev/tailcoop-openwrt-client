@@ -15,7 +15,7 @@ there has the three-command install for OpenWrt 25.12 and later (apk) and for 23
 | --- | --- | --- |
 | `*.go` | the `tailcoop` multi-call binary: `tunneld` (daemon), `rpc`, `cli`, sign-in, the local web console and the router integration (OpenWrt, and the OPNsense / VyOS / Merlin / DD-WRT / FreeBSD variants built from the same sources) | GPL-2.0-only |
 | `common/` | client code linked into the binary: control-server API calls, activation codes, usage and region lists, WireGuard configuration, tunnel control, the packet obfuscation layer | GPL-2.0-only |
-| `tailcoop/` | OpenWrt package recipe (`Makefile`) and the procd init script | GPL-2.0-only |
+| `tailcoop/` | OpenWrt package recipe (`Makefile`), `hash.mk` (the sha256 of the released binary tarball the recipe builds from) and the procd init script | GPL-2.0-only |
 | `build.sh`, `apk-mkpkg.sh`, `release-repo.sh`, `verify-repo.sh` | cross-compilation and packaging, assembly of the signed package repository, signed-install verification | GPL-2.0-only |
 | `repo-docs/` | README of the package repository (English, Chinese) | GPL-2.0-only |
 | `luci-app-tailcoop/` | LuCI application: JavaScript view, status-page widget, menu and ACL files, translation template and catalogues | Apache-2.0 |
@@ -88,6 +88,10 @@ only, nothing that changes what the program does: function by function, the inst
 amd64, arm64 and mipsle are those of the first publication's binary (compared with the
 addresses in the instructions set aside; the file itself is not byte-identical, as the module
 path it records is longer).
+
+`v0.1.1` is the source of the packages `0.1.1-r1`: the client after the fixes of a code review
+(2026-12: the daemon, the DNS takeover, the web console and the packaging). A checkout of the
+tag builds and passes its tests on its own (`go build ./... && go test ./...`).
 
 ## Security
 
