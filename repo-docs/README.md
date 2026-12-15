@@ -137,6 +137,15 @@ daemon; removing the packages cleans up the firewall zone and keeps `/etc/tailco
 console answers private-network addresses only and slows down repeated failed logins. `upgrade`
 installs it over `0.1.0`; the account is kept.
 
+That is for an installation made from the repository, as the steps above do it. An installation
+made from downloaded package files (`apk add ./file.apk`) is pinned by apk to those files, and
+`upgrade` leaves it as it is; the `apk del ... && apk add ...` above moves it to the repository's
+version, `/etc/tailcoop` being kept as well.
+
+That opkg `install --force-reinstall` removes the installed packages before it downloads the new
+ones. When the line to GitHub is cut off in between, the old ones are gone and the new ones are
+not in; `/etc/tailcoop` is not affected. Run the command again once the line is back.
+
 The account and the keys (`/etc/tailcoop/`) do not belong to the packages and stay.
 
 ## What is in this repository

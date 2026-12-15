@@ -120,6 +120,13 @@ opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-
 防火墙区并保留 `/etc/tailcoop`；网页控制台只应答私网地址，并限制连续登录失败。`upgrade` 会从 `0.1.0`
 升级上来，账号保留。
 
+这说的是按上面的步骤从软件源安装的实例。用下载下来的包文件安装的实例（`apk add ./文件.apk`）被 apk
+钉在那几个文件上，`upgrade` 不会动它；用上面替换安装的 `apk del … && apk add …` 就换成软件源的版本，
+`/etc/tailcoop` 同样保留。
+
+opkg 那条 `install --force-reinstall` 是先卸掉已装的包、再去下载新的。到 GitHub 的线路中途断开时，旧的
+已卸、新的没装上；`/etc/tailcoop` 不受影响，线路恢复后把这条命令再执行一遍即可。
+
 账号与密钥（`/etc/tailcoop/`）不属于任何包，会保留。
 
 ## 仓库内容
