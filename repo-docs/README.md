@@ -148,6 +148,11 @@ made from downloaded package files (`apk add ./file.apk`) is pinned by apk to th
 `upgrade` leaves it as it is; the `apk del ... && apk add ...` above moves it to the repository's
 version, `/etc/tailcoop` being kept as well.
 
+The same with the `apk del ... && apk add ...` above: `del` removes the packages first, `add`
+fetches the new ones from GitHub. When the line fails in between, apk installs what it got and
+names the error - on a router the two small LuCI packages came through, the 4 MB `tailcoop` did
+not - and the client is missing until the command is run again.
+
 That opkg `install --force-reinstall` removes the installed packages before it downloads the new
 ones. When the line to GitHub is cut off in between, the old ones are gone and the new ones are
 not in; `/etc/tailcoop` is not affected. Run the command again once the line is back.

@@ -129,6 +129,10 @@ opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-
 钉在那几个文件上，`upgrade` 不会动它；用上面替换安装的 `apk del … && apk add …` 就换成软件源的版本，
 `/etc/tailcoop` 同样保留。
 
+上面替换安装的 `apk del … && apk add …` 也一样：`del` 先卸掉已装的包，`add` 再从 GitHub 取新的。线路中途
+断开时，apk 把取到的装上并报出错（真机上见过：两个小的 LuCI 包取到了，4 MB 的 `tailcoop` 没取到），
+客户端因此缺失，线路好了把命令再执行一遍即可。
+
 opkg 那条 `install --force-reinstall` 是先卸掉已装的包、再去下载新的。到 GitHub 的线路中途断开时，旧的
 已卸、新的没装上；`/etc/tailcoop` 不受影响，线路恢复后把这条命令再执行一遍即可。
 
