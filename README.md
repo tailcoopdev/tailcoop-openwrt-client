@@ -93,6 +93,10 @@ path it records is longer).
 (2026-12: the daemon, the DNS takeover, the web console and the packaging). A checkout of the
 tag builds and passes its tests on its own (`go build ./... && go test ./...`).
 
+`v0.1.2` is the source of the packages `0.1.2-r1`: the same client; the package restarts the
+service when it upgrades it, so that the new program is what runs (`0.1.1` left the daemon of
+the old version running until a reboot).
+
 ## Security
 
 The client holds nothing but the user's own credentials: a session token, a WireGuard key it

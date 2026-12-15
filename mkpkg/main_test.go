@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -323,4 +324,83 @@ func TestControlScriptsParse(t *testing.T) {
 			t.Fatalf("sh -n %s: %v: %s", name, err, out)
 		}
 	}
+}
+
+// An upgrade puts the new binary under the running daemon, and `start` does not restart a
+// service that runs. Found on a router when 0.1.1 was released: after `apk upgrade` the daemon
+// of 0.1.0 went on running, with its file deleted. The postinst restarts a running service
+// when it runs as an upgrade (apk sets PKG_UPGRADE); a fresh install is only started, and on
+// opkg the old package's prerm has stopped the daemon before this runs.
+func TestPostinstRestartsRunningDaemonOnUpgrade(t *testing.T) {
+	post := realPostinst(t)
+	want := "if [ -n \"$PKG_UPGRADE\" ] && /etc/init.d/tailcoop running; then\n" +
+		"\t\t/etc/init.d/tailcoop restart\n\tfi\n\t/etc/init.d/tailcoop start\n}\n"
+	if !strings.HasSuffix(post, want) {
+		t.Fatalf("the postinst does not end with the upgrade branch and the start:\n%s", post)
+	}
+	// counted on what the shell executes: the comment names both words as well
+	if run := shellLines(post); strings.Count(run, "restart") != 1 || strings.Count(run, "/etc/init.d/tailcoop start") != 1 {
+		t.Fatalf("restart belongs to the upgrade branch only, and the start comes after it:\n%s", run)
+	}
+	file := filepath.Join(t.TempDir(), "postinst")
+	if err := os.WriteFile(file, []byte(post), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sh", "-n", file).CombinedOutput(); err != nil {
+		t.Fatalf("sh -n postinst: %v: %s", err, out)
+	}
+}
+
+// The SDK build takes the postinst from tailcoop/Makefile, the ipk from main.go: what the shell
+// executes has to be the same in both.
+func TestMakefilePostinstMatchesIPK(t *testing.T) {
+	mk, err := os.ReadFile("../tailcoop/Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = "define Package/tailcoop/postinst\n"
+	start := strings.Index(string(mk), head)
+	if start < 0 {
+		t.Fatalf("tailcoop/Makefile has no %q", head)
+	}
+	rest := string(mk)[start+len(head):]
+	end := strings.Index(rest, "\nendef")
+	if end < 0 {
+		t.Fatalf("tailcoop/Makefile: define Package/tailcoop/postinst has no endef")
+	}
+	if got, want := shellLines(realPostinst(t)), shellLines(rest[:end]); got != want {
+		t.Fatalf("the postinst of the ipk and Package/tailcoop/postinst of the Makefile differ:\nipk:\n%s\nMakefile:\n%s", got, want)
+	}
+}
+
+// realPostinst is the postinst of the tailcoop ipk as build.sh packs it.
+func realPostinst(t *testing.T) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "tailcoop.ipk")
+	if err := buildRealIPK(t, "x86_64", out); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(tgzMembers(t, ipkMembers(t, raw)["./control.tar.gz"])["./postinst"].body)
+}
+
+var bracedVar = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// shellLines keeps what the shell executes: no comment lines, no blank lines, and $ as the
+// shell sees it (make escapes it as $$; the Makefile writes ${IPKG_INSTROOT}, the ipk
+// $IPKG_INSTROOT - the same to the shell).
+func shellLines(s string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(s, "\n") {
+		l = strings.TrimSpace(bracedVar.ReplaceAllString(strings.ReplaceAll(l, "$$", "$"), "$$$1"))
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		b.WriteString(l)
+		b.WriteString("\n")
+	}
+	return b.String()
 }

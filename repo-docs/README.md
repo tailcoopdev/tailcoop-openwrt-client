@@ -137,6 +137,12 @@ daemon; removing the packages cleans up the firewall zone and keeps `/etc/tailco
 console answers private-network addresses only and slows down repeated failed logins. `upgrade`
 installs it over `0.1.0`; the account is kept.
 
+Version `0.1.2` (2026-12-15) corrects one thing in `0.1.1`: on 25.12 and later, `apk upgrade`
+put the new program in place but left the daemon of the old version running - until the router
+was rebooted or `/etc/init.d/tailcoop restart` was run. From `0.1.2` on, the package restarts
+the service when it upgrades it, so the new program is what runs. With `0.1.1` installed: `apk
+update && apk upgrade`, or one `/etc/init.d/tailcoop restart`. Nothing else changed.
+
 That is for an installation made from the repository, as the steps above do it. An installation
 made from downloaded package files (`apk add ./file.apk`) is pinned by apk to those files, and
 `upgrade` leaves it as it is; the `apk del ... && apk add ...` above moves it to the repository's
@@ -167,7 +173,7 @@ package of an architecture is exactly the file whose checksum `BUILD-INFO.txt` l
 
 The client in these packages is free software. Its source code is published at
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client):
-the tag `v<version>` there holds the source of that version (`v0.1.1` is the source of the
+the tag `v<version>` there holds the source of that version (`v0.1.2` is the source of the
 current packages), and the packages here were built and packaged with the scripts of that tag.
 (The tag `v0.1.0` of this repository keeps the first
 publication of `0.1.0`, made with an earlier revision of those scripts: its metadata names the

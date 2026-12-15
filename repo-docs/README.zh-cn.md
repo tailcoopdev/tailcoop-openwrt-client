@@ -120,6 +120,11 @@ opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-
 防火墙区并保留 `/etc/tailcoop`；网页控制台只应答私网地址，并限制连续登录失败。`upgrade` 会从 `0.1.0`
 升级上来，账号保留。
 
+`0.1.2`（2026-12-15）修正 `0.1.1` 的一处问题：25.12 及以上用 `apk upgrade` 升级后，新程序已经装好，
+旧版本的守护进程却还在运行，要到重启路由器或执行 `/etc/init.d/tailcoop restart` 才换新。从 `0.1.2` 起，
+软件包在升级时会重启服务，运行的就是新程序。已经装了 `0.1.1` 的：`apk update && apk upgrade`，或者
+执行一次 `/etc/init.d/tailcoop restart`。其他没有变化。
+
 这说的是按上面的步骤从软件源安装的实例。用下载下来的包文件安装的实例（`apk add ./文件.apk`）被 apk
 钉在那几个文件上，`upgrade` 不会动它；用上面替换安装的 `apk del … && apk add …` 就换成软件源的版本，
 `/etc/tailcoop` 同样保留。
@@ -148,7 +153,7 @@ LICENSE                 客户端的许可证（GNU 通用公共许可证第 2 �
 
 包里的客户端是自由软件，源码发布在
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client)：
-各版本的源码即其中的同名标签（当前包对应 `v0.1.1`），这里的包就是用该标签的脚本由这份源码构建、打包的。
+各版本的源码即其中的同名标签（当前包对应 `v0.1.2`），这里的包就是用该标签的脚本由这份源码构建、打包的。
 （本仓库的标签 `v0.1.0` 保留的是 0.1.0 的首次发布，当时用的是这些脚本的较早版本：包的元数据
 里是旧的维护者和一个已不存在的仓库地址。）
 

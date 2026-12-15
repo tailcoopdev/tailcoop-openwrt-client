@@ -142,7 +142,18 @@ func buildTailcoopIPKWith(ver, release, arch, bin, init, prerm, postrm, out stri
 	}
 	control := fmt.Sprintf("Package: tailcoop\nVersion: %s-%s\nDepends: kmod-tun, ip-full, ca-bundle, dnsmasq\nProvides: tailcoop\nSection: net\nArchitecture: %s\nInstalled-Size: %d\nMaintainer: %s\nDescription: TailCoop VPN client (userspace WireGuard + router integration)\n  Static multi-call binary (tunneld / rpc / cli) on wireguard-go with the wgbind\n  obfuscation layer; split routes keep LAN direct, dnsmasq upstream follows the tunnel,\n  masquerading firewall zone for LAN clients, procd service with unattended reconnect.\n",
 		ver, release, arch, (len(b)+4095)/4096*4, maintainer)
-	postinst := "#!/bin/sh\n[ -n \"$IPKG_INSTROOT\" ] || {\n\tchmod 0700 /etc/tailcoop 2>/dev/null\n\t/etc/init.d/tailcoop enable\n\t/etc/init.d/tailcoop start\n}\n"
+	// The same script as Package/tailcoop/postinst in tailcoop/Makefile (a test compares the two).
+	// On an upgrade (PKG_UPGRADE, set by apk) the daemon of the old version is still running with
+	// its file replaced: start does not restart it, so it is restarted here. opkg stops it with
+	// the old package's prerm before this runs.
+	postinst := "#!/bin/sh\n[ -n \"$IPKG_INSTROOT\" ] || {\n\tchmod 0700 /etc/tailcoop 2>/dev/null\n\t/etc/init.d/tailcoop enable\n" +
+		"\t# An upgrade (apk sets PKG_UPGRADE) puts the new binary under the running daemon, and\n" +
+		"\t# start does not restart a service that runs: restart it, so that the new binary is\n" +
+		"\t# what runs. opkg stops the daemon with the old package's prerm before this runs.\n" +
+		"\tif [ -n \"$PKG_UPGRADE\" ] && /etc/init.d/tailcoop running; then\n" +
+		"\t\t/etc/init.d/tailcoop restart\n" +
+		"\tfi\n" +
+		"\t/etc/init.d/tailcoop start\n}\n"
 	return writeIPK(out, data, control,
 		fileEntry{name: "postinst", data: []byte(postinst), mode: 0o755},
 		fileEntry{name: "prerm", data: pre, mode: 0o755},

@@ -7,7 +7,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tailcoop
-PKG_VERSION:=0.1.1
+PKG_VERSION:=0.1.2
 PKG_RELEASE:=1
 PKG_MAINTAINER:=Junjun Zhang <dev@tailcoop.uk>
 PKG_LICENSE:=GPL-2.0-only
@@ -80,6 +80,12 @@ define Package/tailcoop/postinst
 [ -n "$${IPKG_INSTROOT}" ] || {
 	chmod 0700 /etc/tailcoop 2>/dev/null
 	/etc/init.d/tailcoop enable
+	# An upgrade (apk sets PKG_UPGRADE) puts the new binary under the running daemon, and
+	# start does not restart a service that runs: restart it, so that the new binary is
+	# what runs. opkg stops the daemon with the old package's prerm before this runs.
+	if [ -n "$${PKG_UPGRADE}" ] && /etc/init.d/tailcoop running; then
+		/etc/init.d/tailcoop restart
+	fi
 	/etc/init.d/tailcoop start
 }
 endef

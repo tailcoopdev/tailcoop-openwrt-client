@@ -203,15 +203,16 @@ official_feeds() { # official_feeds <container> [archive]: from archive.openwrt.
 	# A list that fails now and then inside Docker ("wget returned 4", "Failed to send request:
 	# Operation not permitted") is fetched again by the next update: a repeated update is
 	# harmless, a missing list is not. The verdict is part of that: as one more separate update
-	# it now and then condemned feeds that are reachable.
+	# it now and then condemned feeds that are reachable. On a loaded machine the failures come
+	# in runs (a release met four in a row, twice), so the update is given up to 12 tries.
 	try=0
 	while :; do
 		verdict=$(ctr "$1" 'opkg update 2>&1 | grep -q "Failed to download" && echo FAILED || echo reachable')
 		if [ "$verdict" = "reachable" ]; then break; fi
 		try=$((try + 1))
-		if [ "$try" -ge 4 ]; then break; fi
+		if [ "$try" -ge 12 ]; then break; fi
 		echo "note: an official list did not download (attempt $try), updating again"
-		sleep 3
+		sleep 5
 	done
 	label="official feeds reachable (kmod-tun and ip-full come from there)${2:+, archive.openwrt.org}"
 	if [ "$verdict" != "reachable" ]; then fail "$label: expected 'reachable' in: $verdict"; fi
