@@ -238,14 +238,21 @@ opkg_feed() { # opkg_feed <container>
 	# A dependency of tailcoop that does not download (the official mirrors answer 503 now and then)
 	# leaves tailcoop out while the two packages asked for are installed anyway: opkg collects the
 	# error instead of stopping. Say so and try again, with the official lists from the archive.
-	for attempt in 2 3; do
+	# On a bad day the second try met the next such error (three runs of one release), so a
+	# download error is tried again, up to five times; any other outcome is a verdict. The
+	# "installed" checks below say it when it never worked.
+	for attempt in 2 3 4 5 6; do
 		[ -n "$(ctr "$c" 'opkg list-installed | grep "^tailcoop - "')" ] && break
-		echo "note: the first attempt left tailcoop out: $(ctr "$c" 'opkg install --noaction tailcoop 2>&1 | grep -E "^ \* " | head -n 3' | tr '\n' ' ' | cut -c1-260)"
+		[ "$attempt" = 2 ] && echo "note: the first attempt left tailcoop out: $(ctr "$c" 'opkg install --noaction tailcoop 2>&1 | grep -E "^ \* " | head -n 3' | tr '\n' ' ' | cut -c1-260)"
 		official_feeds "$c" archive
 		# Named explicitly: opkg takes the two already installed packages for up to date and does
 		# not look at their dependency again.
-		expect_in "$c" "opkg install tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn, attempt $attempt" "Configuring tailcoop" -- \
-			'opkg install tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn'
+		label="opkg install tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn, attempt $attempt"
+		out=$(ctr "$c" 'opkg install tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn')
+		if printf '%s\n' "$out" | grep -qF "Configuring tailcoop"; then echo "ok: $label"; break; fi
+		printf '%s\n' "$out" | grep -q "Failed to download" || fail "$label: expected 'Configuring tailcoop' in: $(printf '%s' "$out" | tail -c 700)"
+		echo "note: a dependency did not download (attempt $attempt): $(printf '%s\n' "$out" | grep -m1 'Failed to download' | sed 's/.*Failed to download //' | cut -c1-150)"
+		sleep 5
 	done
 	for p in tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn; do
 		expect_in "$c" "installed: $p" "$p - " -- "opkg list-installed | grep '^$p - '"
