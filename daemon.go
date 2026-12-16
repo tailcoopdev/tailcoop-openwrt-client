@@ -50,7 +50,7 @@ import (
 	"github.com/tailcoopdev/tailcoop-openwrt-client/common/wgconfig"
 )
 
-const version = "0.1.2"
+const version = "0.1.3"
 
 // ctl ops (see package comment).
 const (
@@ -58,11 +58,17 @@ const (
 	opDown   = "down"
 	opStatus = "status"
 	opPing   = "ping" // liveness only: answered without the daemon lock
+	// opEvents is the daemon's recent happenings, in the language the request names (bilingual.go).
+	opEvents = "events"
 )
 
 type ctlReq struct {
 	Op     string `json:"op"`
 	Region string `json:"region,omitempty"`
+	// Lang names the language the caller answers in: "en" asks for English - the texts of an
+	// error, of lastError and of the events - anything else, and nothing, keeps Chinese. A rpc
+	// process sends the LuCI page's language; the CLI and the built-in web console send none.
+	Lang string `json:"lang,omitempty"`
 }
 
 type ctlResp struct {
@@ -70,6 +76,19 @@ type ctlResp struct {
 	Error    string            `json:"error,omitempty"`
 	Platform string            `json:"platform,omitempty"` // the daemon's detected router platform
 	Status   *tunnelctl.Status `json:"status,omitempty"`
+	Events   []eventOut        `json:"events,omitempty"` // op=events
+	// RegionCode is the code of the running tunnel's exit, for a caller that words the exit's
+	// name itself: the daemon reports the service's Chinese label (tunnelctl.Status.Region).
+	RegionCode string `json:"regionCode,omitempty"`
+}
+
+// ctlLang is the language a rpc process asks the daemon for: English on an English page,
+// nothing (Chinese) otherwise. The CLI and the built-in web console never set English.
+func ctlLang() string {
+	if uiLangIsEnglish() {
+		return "en"
+	}
+	return ""
 }
 
 func logf(format string, a ...any) { log.Printf(format, a...) }
@@ -98,10 +117,21 @@ type tunnel struct {
 }
 
 var (
-	mu      sync.Mutex
-	cur     *tunnel
-	lastErr string
+	mu        sync.Mutex
+	cur       *tunnel
+	lastErr   string // the failure that keeps the tunnel down, in Chinese: the log's and the CLI's language
+	lastErrEn string // the same failure in English, for a control request that asks for it (bilingual.go)
 )
+
+// setLastErr records why the tunnel is not up, in both languages (the caller holds mu).
+func setLastErr(err error) {
+	lastErr, lastErrEn = err.Error(), englishOf(err)
+}
+
+// clearLastErr forgets the failure: the user asked for a new attempt, or the tunnel is up.
+func clearLastErr() {
+	lastErr, lastErrEn = "", ""
+}
 
 // maintaining guards against more than one maintainLoop (CAS on start, reset on exit);
 // wake makes the loop run immediately instead of waiting for the next retry tick.
@@ -190,6 +220,10 @@ func daemonStart() (net.Listener, error) {
 	}
 	_ = os.Chmod(socketPath(), 0o600)
 	logf("tunneld %s listening on %s (tun %s)", version, socketPath(), ifaceName)
+	// Nothing is served yet, so no other goroutine can hold mu: the lock is for the race detector.
+	mu.Lock()
+	happening("守护进程已启动（版本 %s）", "Daemon started (version %s)", version)
+	mu.Unlock()
 	return ln, nil
 }
 
@@ -230,9 +264,10 @@ func maintainLoop() {
 			// Corrupt (and no usable copy): show it, do not give up.
 			if stateErr != err.Error() {
 				logf("maintain: %v（%s）", err, tr("稍后重试；重新登录即可修复，无需重启守护进程", "retrying later; sign in again to repair, no daemon restart needed"))
+				happening("保存的登录信息读不出来（%v），稍后重试；重新登录即可修复，无需重启守护进程", "The saved sign-in cannot be read (%v); retrying later - sign in again to repair, no daemon restart needed", err)
 				stateErr = err.Error()
 			}
-			lastErr = err.Error()
+			setLastErr(err)
 			wait = stateRetryInterval
 			mu.Unlock()
 		case !s.Enabled:
@@ -245,15 +280,21 @@ func maintainLoop() {
 			if backoff.due(time.Now()) {
 				if backoff.failures == 0 {
 					logf("maintain: tunnel should be up, starting (region=%q)", s.PreferredRegion)
+					if s.PreferredRegion == "" {
+						happeningTexts("隧道应当在线，正在启动（默认出口）", "The tunnel should be up, starting it (the default exit)")
+					} else {
+						happening("隧道应当在线，正在启动（出口 %s）", "The tunnel should be up, starting it (exit %s)", s.PreferredRegion)
+					}
 				}
 				if err := startTunnel(s); err != nil {
 					if exiting() {
 						mu.Unlock()
 						return
 					}
-					lastErr = err.Error()
+					setLastErr(err)
 					wait = backoff.failed(err, time.Now())
 					logf("start: %v（%s %s）", err, tr("下次重试", "next attempt in"), wait)
+					happening("启动失败：%v（%s 后重试）", "Start failed: %v (next attempt in %s)", err, wait)
 				} else {
 					backoff.reset()
 				}
@@ -270,8 +311,10 @@ func maintainLoop() {
 			// "connected" tunnel that forwards nothing is worse than a visible re-apply.
 			if !dataPlaneIntact(cur.cfg) {
 				logf("%s lost its address or split routes, re-applying", ifaceName)
+				happening("%s 的地址或分流路由被拿走了，重新应用", "%s lost its address or the split routes; applying them again", ifaceName)
 				if err := configureNetwork(cur.cfg, cur.gw); err != nil {
 					logf("re-apply network: %v", err)
+					happening("重新应用网络设置失败：%v", "Applying the network settings again failed: %v", err)
 				}
 			}
 			if st.State == "connected" {
@@ -281,15 +324,18 @@ func maintainLoop() {
 				// overdue too, see handshakeOverdue.
 				since, _ := time.Parse(time.RFC3339, st.Since)
 				if elapsed, overdue := handshakeOverdue(since, time.Now(), neverHandshakeIn); overdue && backoff.due(time.Now()) {
+					zhHint, enHint := handshakeHint(elapsed, time.Now())
 					logf("no handshake %s after start, restarting with fresh config%s", elapsed.Round(time.Second), noHandshakeHint(elapsed, time.Now()))
+					happening("启动 %s 后仍未握手，用新配置重启%s", "No handshake %s after the start, restarting with a fresh config%s", elapsed.Round(time.Second), sided{zh: zhHint, en: enHint})
 					if err := startTunnel(s); err != nil {
 						if exiting() {
 							mu.Unlock()
 							return
 						}
-						lastErr = err.Error()
+						setLastErr(err)
 						wait = backoff.failed(err, time.Now())
 						logf("restart: %v（%s %s）", err, tr("下次重试", "next attempt in"), wait)
+						happening("重启失败：%v（%s 后重试）", "Restart failed: %v (next attempt in %s)", err, wait)
 					} else {
 						backoff.reset()
 					}
@@ -311,7 +357,7 @@ func handleCtl(c net.Conn) {
 	defer c.Close()
 	var req ctlReq
 	if err := json.NewDecoder(bufio.NewReader(c)).Decode(&req); err != nil {
-		writeCtl(c, ctlResp{Error: "bad request: " + err.Error()})
+		writeCtl(c, ctlResp{Error: "bad request: " + err.Error()}, false, "")
 		return
 	}
 	// Liveness is answered before the daemon lock, on purpose: a connect attempt holds that
@@ -319,36 +365,68 @@ func handleCtl(c net.Conn) {
 	// `status` behind it took a live daemon for a dead one and tore down the tunnel it was
 	// building. Anything else needs the lock: it reads or changes the tunnel.
 	if req.Op == opPing {
-		writeCtl(c, ctlResp{OK: true})
+		writeCtl(c, ctlResp{OK: true}, false, "")
 		return
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	// The texts of this answer follow the language the request named (ctlReq.Lang).
+	en := isEnglishLang(req.Lang)
+	reply := func(r ctlResp) {
+		r.RegionCode = regionCodeLocked()
+		writeCtl(c, r, en, lastErrEn)
+	}
 	switch req.Op {
 	case opUp:
 		if err := daemonUpLocked(req.Region); err != nil {
 			logf("up: %v", err)
-			writeCtl(c, ctlResp{Error: err.Error(), Status: statusLocked()})
+			happening("连接失败：%v", "Connect failed: %v", err)
+			reply(ctlResp{Error: errText(err, en), Status: statusLocked()})
 			return
 		}
-		writeCtl(c, ctlResp{OK: true, Status: statusLocked()})
+		reply(ctlResp{OK: true, Status: statusLocked()})
 	case opDown:
 		if err := daemonDownLocked(); err != nil {
-			writeCtl(c, ctlResp{Error: err.Error()})
+			reply(ctlResp{Error: errText(err, en)})
 			return
 		}
-		writeCtl(c, ctlResp{OK: true, Status: statusLocked()})
+		reply(ctlResp{OK: true, Status: statusLocked()})
 	case opStatus:
-		writeCtl(c, ctlResp{OK: true, Status: statusLocked()})
+		reply(ctlResp{OK: true, Status: statusLocked()})
+	case opEvents:
+		reply(ctlResp{OK: true, Events: recentEvents(en)})
 	default:
-		writeCtl(c, ctlResp{Error: "unknown op"})
+		reply(ctlResp{Error: "unknown op"})
 	}
 }
 
-func writeCtl(c net.Conn, r ctlResp) {
+// writeCtl sends one answer. To a request that asks for English it carries the English texts:
+// lastError in the status on top of what the caller worded that way (bilingual.go). The caller
+// holds mu, as everything that reads the tunnel does.
+func writeCtl(c net.Conn, r ctlResp, english bool, lastErrEn string) {
 	r.Platform = plat.Name()
+	if english && r.Status != nil && lastErrEn != "" {
+		r.Status.LastError = lastErrEn
+	}
 	b, _ := json.Marshal(r)
 	_, _ = c.Write(append(b, '\n'))
+}
+
+// regionCodeLocked is the code of the running tunnel's exit, "" when there is none (the
+// caller holds mu).
+func regionCodeLocked() string {
+	if cur != nil {
+		return cur.cfg.RegionCode
+	}
+	return ""
+}
+
+// errText is a failure's text for a control answer: the English one when the request asks for it.
+func errText(err error, english bool) string {
+	if english {
+		return englishOf(err)
+	}
+	return err.Error()
 }
 
 // upPlan is what an `up` request means for the tunnel that is running.
@@ -395,7 +473,7 @@ func daemonUpLocked(region string) error {
 		return nil
 	}
 	if region != "" && !s.regionAllowed(region) {
-		return fmt.Errorf("区域 %q 不在服务端下发的出口列表中", region)
+		return biErrf("区域 %q 不在服务端下发的出口列表中", "region %q is not in the exit list the service sent", region)
 	}
 	if plan.switching {
 		// The tunnel has to go before the new config is fetched; it cannot be the other way
@@ -411,7 +489,7 @@ func daemonUpLocked(region string) error {
 	if err := saveState(s); err != nil {
 		return err
 	}
-	lastErr = ""
+	clearLastErr()
 	startMaintainLoop()
 	wakeMaintain()
 	return nil
@@ -419,7 +497,7 @@ func daemonUpLocked(region string) error {
 
 func daemonDownLocked() error {
 	stopTunnel("user stop")
-	lastErr = ""
+	clearLastErr()
 	if s, err := loadState(); err == nil {
 		s.Enabled = false
 		if err := saveState(s); err != nil {
@@ -469,7 +547,7 @@ func startTunnel(s *State) error {
 			// server (ErrServer) means the tunnel forwards, so that one is kept.
 			stopTunnel("control plane unreachable through the tunnel")
 		}
-		return fmt.Errorf("获取 WireGuard 配置: %w", err)
+		return biErrf("获取 WireGuard 配置: %w", "fetching the WireGuard config: %w", err)
 	}
 	// The exit list is refreshed over the path the config itself took, and only while no tunnel
 	// is up: with a tunnel up the request would travel through the exit instead, under the
@@ -497,7 +575,7 @@ func startTunnel(s *State) error {
 	psk, _ := cfg.ObfsPSK()
 	tdev, err := tun.CreateTUN(ifaceName, cfg.MTU)
 	if err != nil {
-		return fmt.Errorf("tun %s: %w（需要 TUN 支持（OpenWrt 安装 kmod-tun）与 root）", ifaceName, err)
+		return biErrf("tun %s: %w（需要 TUN 支持（OpenWrt 安装 kmod-tun）与 root）", "tun %s: %w (needs TUN support - on OpenWrt install kmod-tun - and root)", ifaceName, err)
 	}
 	bind := wgbind.Wrap(conn.NewStdNetBind(), psk, cfg.CandidateEndpoints())
 	logger := &device.Logger{
@@ -524,7 +602,7 @@ func startTunnel(s *State) error {
 		return err
 	}
 	cur = t
-	lastErr = ""
+	clearLastErr()
 	changed := s.ExitRegion != cfg.RegionCode || exitsChanged
 	s.ExitRegion = cfg.RegionCode
 	if changed {
@@ -532,6 +610,7 @@ func startTunnel(s *State) error {
 	}
 	plat.EnsureFirewall()
 	logf("tunnel up: region=%s obfs=%v mtu=%d gw=%s", cfg.RegionCode, cfg.Obfs, cfg.MTU, strings.Join(g.args(), " "))
+	happening("隧道已建立（出口 %s）", "Tunnel up (exit %s)", cfg.RegionCode)
 	return nil
 }
 
@@ -598,6 +677,24 @@ func stopTunnel(reason string) {
 	t.dev.Close() // TUN fd 关闭 → 接口消失
 	teardownNetworkFn(t.routeIPs, reason == "shutdown")
 	logf("tunnel down (%s)", reason)
+	zh, en := downEvent(reason)
+	happeningTexts(zh, en)
+}
+
+// downEvent words why the tunnel was taken down, in both languages. The reasons are the
+// daemon's own short tags (the callers of stopTunnel); the log keeps the tag as it is.
+func downEvent(reason string) (zh, en string) {
+	switch reason {
+	case "user stop":
+		return "隧道已断开（用户操作）", "Tunnel down (stopped by the user)"
+	case "region switch":
+		return "隧道已断开（切换出口）", "Tunnel down (region switch)"
+	case "shutdown":
+		return "隧道已断开（守护进程停止）", "Tunnel down (daemon stopping)"
+	case "control plane unreachable through the tunnel":
+		return "经隧道连不上控制面，已拆除隧道，下次走物理线路重连", "The control plane was unreachable through the tunnel; it was taken down to reconnect over the physical line"
+	}
+	return "隧道已断开（重启）", "Tunnel down (restart)"
 }
 
 func statusLocked() *tunnelctl.Status {

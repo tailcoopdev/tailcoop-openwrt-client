@@ -299,8 +299,14 @@ msgstr "正常"
 msgid "Failed"
 msgstr "异常"
 
-msgid "Recent log"
-msgstr "最近日志"
+msgid "Recent events"
+msgstr "最近事件"
+
+msgid "(no events yet)"
+msgstr "（暂无事件）"
+
+msgid "Raw log (daemon output, not translated)"
+msgstr "原始日志（守护进程的原样输出，未翻译）"
 
 msgid "(no log entries yet)"
 msgstr "（暂无日志）"

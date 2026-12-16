@@ -282,7 +282,16 @@ func tunReady() bool {
 }
 
 func tunMissingError(hint string) error {
-	return fmt.Errorf("%s 不存在（需要 TUN 支持：%s）", tunDevicePath(), hint)
+	return biErrf("%s 不存在（需要 TUN 支持：%s）", "%s does not exist (TUN support is needed: %s)", tunDevicePath(), sided{zh: hint, en: tunHintEn(hint)})
+}
+
+// tunHintEn is the English of the hints the platforms hand to tunMissingError (they are worded
+// once, in Chinese, for the log and the CLI).
+func tunHintEn(hint string) string {
+	if hint == "OpenWrt 安装 kmod-tun" {
+		return "on OpenWrt install kmod-tun"
+	}
+	return hint
 }
 
 // tunModuleCandidates lists where vendor firmwares keep the tun module: the running kernel's
@@ -351,7 +360,7 @@ func (p *linuxPlatform) EnsureTUN() error {
 		}
 	}
 	if !tunReady() {
-		return fmt.Errorf("无法提供 %s：%s", tunDevicePath(), strings.Join(errs, "; "))
+		return biErrf("无法提供 %s：%s", "%s cannot be provided: %s", tunDevicePath(), strings.Join(errs, "; "))
 	}
 	logf("tun: %s provisioned (module loaded, device node created)", tunDevicePath())
 	return nil

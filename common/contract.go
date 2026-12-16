@@ -35,6 +35,9 @@ type ExitEntry struct {
 	Hostname string `json:"hostname"`
 	// Label is an optional display name (e.g. from /vpn/regions); empty → RegionLabel(Region).
 	Label string `json:"label,omitempty"`
+	// LabelEN is the English display name the service sent next to Label (empty on a service
+	// that sends none: RegionLabelIn then falls back to the built-in name of the code).
+	LabelEN string `json:"labelEn,omitempty"`
 }
 
 // Activation is the contract §3 activation object (one-shot ephemeral key).

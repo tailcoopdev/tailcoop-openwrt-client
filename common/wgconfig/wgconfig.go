@@ -209,13 +209,26 @@ func EnsureKey(path string) (Keypair, error) {
 }
 
 // ErrServer 服务端非 200：Error 码（如 DEVICE_LIMIT）+ 用户可读 message（中文）。
-type ErrServer struct{ Code, Message string }
+// MessageEN 是服务端随 message 给出的英文说明（i18n，2026-12-16；老服务端没有，为空）。
+type ErrServer struct{ Code, Message, MessageEN string }
 
 func (e *ErrServer) Error() string {
 	if e.Code != "" {
 		return e.Code + ": " + e.Message
 	}
 	return e.Message
+}
+
+// English 是这个失败的英文：服务端给了英文说明就用它，没有则与 Error() 相同——英文页面
+// 宁可显示服务端的中文原话，也不替它猜一句。
+func (e *ErrServer) English() string {
+	if e.MessageEN == "" {
+		return e.Error()
+	}
+	if e.Code != "" {
+		return e.Code + ": " + e.MessageEN
+	}
+	return e.MessageEN
 }
 
 // Fetch POST {apiBase}/vpn/wg/config（Bearer g_ 会话）。platform 取 android/ios/macos/windows/linux。
@@ -248,15 +261,17 @@ func Fetch(apiBase, token, pubB64, deviceID, region, platform string) (*Config, 
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &flat)
-		code, msg := flat.Error, flat.Message
+		code, msg, msgEn := flat.Error, flat.Message, ""
 		if code == "" || msg == "" {
 			var env struct {
 				Error struct {
-					Code    string `json:"code"`
-					Message string `json:"message"`
+					Code      string `json:"code"`
+					Message   string `json:"message"`
+					MessageEN string `json:"messageEn"`
 				} `json:"error"`
 			}
 			if json.Unmarshal(raw, &env) == nil {
+				msgEn = env.Error.MessageEN
 				if env.Error.Code != "" {
 					code = env.Error.Code
 				}
@@ -268,7 +283,7 @@ func Fetch(apiBase, token, pubB64, deviceID, region, platform string) (*Config, 
 		if msg == "" {
 			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
-		return nil, nil, &ErrServer{Code: code, Message: msg}
+		return nil, nil, &ErrServer{Code: code, Message: msg, MessageEN: msgEn}
 	}
 	cfg, err := Parse(raw)
 	if err != nil {
@@ -281,7 +296,8 @@ func Fetch(apiBase, token, pubB64, deviceID, region, platform string) (*Config, 
 type Region struct {
 	Code    string `json:"region"`
 	Label   string `json:"label"`
-	Default bool   `json:"-"` // 是否服务端默认
+	LabelEN string `json:"labelEn,omitempty"` // 英文展示名（i18n，2026-12-16；服务端没给则为空）
+	Default bool   `json:"-"`                 // 是否服务端默认
 }
 
 // FetchRegions GET {apiBase}/vpn/wg/regions（Bearer g_ 会话）→ 按服务端顺序。
@@ -313,6 +329,7 @@ func FetchRegions(apiBase, token string) ([]Region, error) {
 		Regions []struct {
 			Region  string `json:"region"`
 			Label   string `json:"label"`
+			LabelEN string `json:"labelEn"`
 			Default string `json:"default"` // 服务端 boolStr → "true"/"false"
 		} `json:"regions"`
 		Default string `json:"default"`
@@ -322,7 +339,7 @@ func FetchRegions(apiBase, token string) ([]Region, error) {
 	}
 	rs := make([]Region, 0, len(out.Regions))
 	for _, r := range out.Regions {
-		rs = append(rs, Region{Code: r.Region, Label: r.Label, Default: r.Default == "true" || r.Region == out.Default})
+		rs = append(rs, Region{Code: r.Region, Label: r.Label, LabelEN: r.LabelEN, Default: r.Default == "true" || r.Region == out.Default})
 	}
 	return rs, nil
 }
@@ -342,7 +359,7 @@ func ExitCandidates(apiBase, token string, legacy []common.ExitEntry) []common.E
 	}
 	out := make([]common.ExitEntry, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, common.ExitEntry{Region: r.Code, Label: r.Label})
+		out = append(out, common.ExitEntry{Region: r.Code, Label: r.Label, LabelEN: r.LabelEN})
 	}
 	return out
 }

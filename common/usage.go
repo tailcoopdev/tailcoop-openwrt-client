@@ -51,10 +51,10 @@ func usageGet(svcBase, token, path string, out any) error {
 	}
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		return fmt.Errorf("用量请求失败: %w", err)
+		return bilingualErr("用量请求失败", "usage request failed", err)
 	}
 	if err := decodePayBody(resp, out); err != nil {
-		return fmt.Errorf("用量拉取失败: %w", err)
+		return bilingualErr("用量拉取失败", "usage could not be read", err)
 	}
 	return nil
 }

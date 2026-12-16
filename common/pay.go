@@ -25,7 +25,14 @@ type Plan struct {
 }
 
 // DisplayName 展示名：服务端 nameCn → name → planId（旧服务端兼容回退）。
-func (p Plan) DisplayName() string {
+func (p Plan) DisplayName() string { return p.DisplayNameIn(false) }
+
+// DisplayNameIn 是调用方所用语言下的展示名：英文取服务端 name → nameCn → planId，中文即
+// DisplayName。两种名字都由服务端下发（2026-11-23），各端不自行硬编码。
+func (p Plan) DisplayNameIn(english bool) string {
+	if english && p.Name != "" {
+		return p.Name
+	}
 	if p.NameCN != "" {
 		return p.NameCN
 	}
@@ -131,7 +138,7 @@ func FetchPlans(svcBase, token string) ([]Plan, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("套餐拉取失败: %w", err)
+		return nil, bilingualErr("套餐拉取失败", "plans could not be read", err)
 	}
 	if err := decodePayBody(resp, &wrapper); err != nil {
 		return nil, err
@@ -163,7 +170,7 @@ func FetchPayConfig(svcBase, token string) (*PayConfig, error) {
 	}
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("购买配置拉取失败: %w", err)
+		return nil, bilingualErr("购买配置拉取失败", "purchase settings could not be read", err)
 	}
 	var cfg PayConfig
 	if err := decodePayBody(resp, &cfg); err != nil {
@@ -191,7 +198,7 @@ func Redeem(svcBase, token, code string) (*RedeemResult, error) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("激活请求失败: %w", err)
+		return nil, bilingualErr("激活请求失败", "activation request failed", err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -210,7 +217,7 @@ func Redeem(svcBase, token, code string) (*RedeemResult, error) {
 	}
 	var out RedeemResult
 	if err := json.Unmarshal(body, &out); err != nil || out.OrderID == "" {
-		return nil, fmt.Errorf("服务端未返回订单号")
+		return nil, bilingualText("服务端未返回订单号", "the service returned no order number")
 	}
 	return &out, nil
 }

@@ -69,12 +69,11 @@ func regionsOf(s *State) []regionOut {
 	if s == nil {
 		return out
 	}
+	// The exit's name in the page's language: what the service sent for it (labelEn on an
+	// English page), else the built-in name of the code.
+	english := uiLangIsEnglish()
 	for _, e := range s.Exits {
-		label := e.Label
-		if label == "" {
-			label = common.RegionLabel(e.Region)
-		}
-		out = append(out, regionOut{Code: e.Region, Label: label, Current: e.Region == s.PreferredRegion})
+		out = append(out, regionOut{Code: e.Region, Label: common.RegionLabelIn(e.Region, e.Label, e.LabelEN, english), Current: e.Region == s.PreferredRegion})
 	}
 	return out
 }
@@ -85,7 +84,7 @@ func awaitUp(budget time.Duration) (*tunnelctl.Status, string) {
 	deadline := time.Now().Add(budget)
 	var st *tunnelctl.Status
 	for {
-		if s, err := callCtl(ctlReq{Op: opStatus}, 5*time.Second); err == nil {
+		if s, err := callCtl(ctlReq{Op: opStatus, Lang: ctlLang()}, 5*time.Second); err == nil {
 			st = s
 		}
 		if st != nil {
@@ -111,7 +110,7 @@ func awaitUpSince(prev string, budget time.Duration) (*tunnelctl.Status, string)
 	deadline := time.Now().Add(budget)
 	var st *tunnelctl.Status
 	for {
-		if s, err := callCtl(ctlReq{Op: opStatus}, 5*time.Second); err == nil {
+		if s, err := callCtl(ctlReq{Op: opStatus, Lang: ctlLang()}, 5*time.Second); err == nil {
 			st = s
 		}
 		if st != nil {
@@ -157,7 +156,7 @@ func buildStatus() *statusOut {
 		out.Regions = regionsOf(s)
 		out.Legal = legalLinks(s.SvcBase)
 	}
-	resp, derr := callCtlFull(ctlReq{Op: opStatus}, 5*time.Second)
+	resp, derr := callCtlFull(ctlReq{Op: opStatus, Lang: ctlLang()}, 5*time.Second)
 	st := (*tunnelctl.Status)(nil)
 	if resp != nil {
 		st = resp.Status
@@ -168,14 +167,38 @@ func buildStatus() *statusOut {
 	}
 	if st != nil {
 		out.Tunnel = st
+		// The daemon reports the running exit under the service's Chinese name: the page gets it
+		// in its own language, the same name its selector shows for that exit.
+		if resp != nil && resp.RegionCode != "" {
+			out.Tunnel.Region = exitName(s, resp.RegionCode, st.Region)
+		}
 	} else {
 		out.Tunnel = &tunnelctl.Status{State: "stopped", HandshakeAgeSec: -1}
 	}
 	return out
 }
 
+// exitName is an exit's name for the page, in the page's language: from the exit list, else
+// the built-in name of the code, else what the daemon reported.
+func exitName(s *State, code, reported string) string {
+	if s != nil {
+		for _, e := range s.Exits {
+			if e.Region == code {
+				return common.RegionLabelIn(code, e.Label, e.LabelEN, uiLangIsEnglish())
+			}
+		}
+	}
+	return common.RegionLabelIn(code, reported, "", uiLangIsEnglish())
+}
+
 func failOut(err error) map[string]any {
-	return map[string]any{"ok": false, "error": err.Error()}
+	// On an English page the error reads English when it carries an English text of its own
+	// (bilingual.go: the daemon's failures, the service's messageEn); anything else is as it is.
+	text := err.Error()
+	if uiLangIsEnglish() {
+		text = englishOf(err)
+	}
+	return map[string]any{"ok": false, "error": text}
 }
 
 func runRPC(args []string) int {
@@ -332,7 +355,7 @@ func rpcDispatch(cmd, arg string) any {
 		}
 		out = buildStatus()
 	case "logout":
-		_, _ = callCtl(ctlReq{Op: opDown}, 10*time.Second)
+		_, _ = callCtl(ctlReq{Op: opDown, Lang: ctlLang()}, 10*time.Second)
 		if err := clearState(); err != nil {
 			out = failOut(err)
 			break
@@ -381,7 +404,7 @@ func rpcDispatch(cmd, arg string) any {
 				break
 			}
 			if buildStatus().Tunnel.State != "stopped" {
-				if _, err := callCtl(ctlReq{Op: opUp, Region: a.Code}, 15*time.Second); err != nil {
+				if _, err := callCtl(ctlReq{Op: opUp, Region: a.Code, Lang: ctlLang()}, 15*time.Second); err != nil {
 					out = failOut(err)
 					break
 				}
@@ -406,7 +429,7 @@ func rpcDispatch(cmd, arg string) any {
 			out = failOut(err)
 			break
 		}
-		if _, err := callCtl(ctlReq{Op: opUp, Region: a.Region}, 15*time.Second); err != nil {
+		if _, err := callCtl(ctlReq{Op: opUp, Region: a.Region, Lang: ctlLang()}, 15*time.Second); err != nil {
 			st := buildStatus()
 			st.OK, st.Error = false, err.Error()
 			out = st
@@ -424,7 +447,7 @@ func rpcDispatch(cmd, arg string) any {
 		}
 		out = st
 	case "down":
-		if _, err := callCtl(ctlReq{Op: opDown}, 15*time.Second); err != nil {
+		if _, err := callCtl(ctlReq{Op: opDown, Lang: ctlLang()}, 15*time.Second); err != nil {
 			st := buildStatus()
 			st.OK, st.Error = false, err.Error()
 			out = st
@@ -477,7 +500,7 @@ func rpcDispatch(cmd, arg string) any {
 		if plans, perr := common.FetchPlans(s.SvcBase, s.Token); perr == nil {
 			list := make([]map[string]any, 0, len(plans))
 			for _, p := range common.Purchasable(plans) {
-				list = append(list, map[string]any{"planId": p.PlanID, "name": p.DisplayName(),
+				list = append(list, map[string]any{"planId": p.PlanID, "name": p.DisplayNameIn(uiLangIsEnglish()),
 					"price": common.FormatPrice(p.PriceCents, p.Currency), "quota": p.QuotaLabel(),
 					"durationDays": p.DurationDays, "period": planPeriodLabel(p.DurationDays)})
 			}
@@ -495,6 +518,10 @@ func rpcDispatch(cmd, arg string) any {
 			break
 		}
 		out = map[string]any{"ok": true, "lines": rpcLogs(a.Lines)}
+	case "events":
+		// The daemon's recent happenings in the page's language: what the page shows where it
+		// used to show the raw log (kept for the CLI and for support, see rpcLogs).
+		out = eventsOut()
 	case "doctor":
 		out = map[string]any{"ok": true, "checks": doctorChecks()}
 	case "version":
@@ -579,6 +606,25 @@ func rpcLogs(n int) []string {
 	return redactLines(lines)
 }
 
+// eventsOut is the daemon's recent happenings in the page's language (bilingual.go), newest
+// first, with the addresses masked as the raw log's are (rpcLogs). A daemon that does not
+// answer is the answer: the page shows why, in the text a failed connect gives too.
+func eventsOut() map[string]any {
+	resp, err := callCtlFull(ctlReq{Op: opEvents, Lang: ctlLang()}, 5*time.Second)
+	if err != nil {
+		return failOut(err)
+	}
+	out := make([]map[string]any, 0, len(resp.Events))
+	for _, e := range resp.Events {
+		item := map[string]any{"at": e.At, "text": redactEmails(e.Text)}
+		if e.Again > 1 {
+			item["again"] = e.Again
+		}
+		out = append(out, item)
+	}
+	return map[string]any{"ok": true, "events": out}
+}
+
 func splitLines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
@@ -644,7 +690,7 @@ func doctorChecks() []check {
 	caOK := fileExists("/etc/ssl/certs/ca-certificates.crt") || fileExists("/etc/ssl/certs/ca-bundle.crt") ||
 		fileExists("/etc/ssl/cert.pem") || os.Getenv("SSL_CERT_FILE") != ""
 	add(tr("CA 根证书", "CA root certificates"), caOK, map[bool]string{true: tr("可用", "Available"), false: tr("缺失：需要 ca-bundle", "Missing: ca-bundle is required")}[caOK])
-	_, derr := callCtl(ctlReq{Op: opStatus}, 3*time.Second)
+	_, derr := callCtl(ctlReq{Op: opStatus, Lang: ctlLang()}, 3*time.Second)
 	add(tr("tunneld 守护进程", "tunneld daemon"), derr == nil, map[bool]string{true: tr("运行中", "Running"), false: tr("不可达：", "Unreachable: ") + plat.DaemonStartHint()}[derr == nil])
 	logged := loggedIn()
 	add(tr("登录态", "Sign-in"), logged, map[bool]string{true: tr("已登录", "Signed in"), false: tr("未登录", "Not signed in")}[logged])

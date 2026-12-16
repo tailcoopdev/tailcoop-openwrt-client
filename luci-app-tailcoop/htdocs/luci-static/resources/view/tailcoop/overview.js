@@ -270,12 +270,16 @@ return view.extend({
 		const tabs = E('div', { 'class': 'cbi-tabmenu', 'style': 'margin-bottom:8px' });
 		const modes = [ [ 'email', _('Email code') ], [ 'device', _('Account device code') ], [ 'token', _('Token') ] ];
 		const terms = E('input', { 'type': 'checkbox', 'checked': 'checked' });
+		// The legal links are single children of the row, next to their separators. An array
+		// nested in the children of E() is taken for one text: until 0.1.2 the row read
+		// "https://<service>/pay/terms , / ,https://<service>/pay/privacy , / , ...".
+		const legal = [];
+		(st.legal || []).forEach(function(l, i) { if (i) legal.push(' / '); legal.push(link(l.url, l.label)); });
 		const legalRow = E('div', { 'style': 'margin-top:10px' }, [
 			terms, ' ',
 			E('label', {}, _('I have read and agree to')),
-			' ',
-			(st.legal || []).map(function(l) { return link(l.url, l.label); }).reduce(function(acc, n, i) { if (i) acc.push(' / '); acc.push(n); return acc; }, [])
-		]);
+			' '
+		].concat(legal));
 		function accepted() { return terms.checked; }
 		function termsErr() { return accepted() ? null : errorBox(_('Please tick the box to accept the terms of service')); }
 
@@ -539,8 +543,11 @@ return view.extend({
 		const run = function() {
 			clear(body);
 			body.appendChild(E('p', { 'class': 'spinning' }, _('Checking…')));
+			// The daemon's recent happenings come worded in the page's language (rpc "events"); the
+			// raw log under them is the daemon's own output, for support, folded away.
 			Promise.all([
 				T.rpc('doctor', {}).catch(function(e) { return { checks: [ { name: _('Self-test'), ok: false, detail: e.message } ] }; }),
+				T.rpc('events', {}).catch(function(e) { return { error: e.message }; }),
 				T.rpc('logs', { lines: 50 }).catch(function() { return { lines: [] }; })
 			]).then(function(r) {
 				clear(body);
@@ -553,10 +560,25 @@ return view.extend({
 					]));
 				});
 				body.appendChild(tb);
-				body.appendChild(E('h3', {}, _('Recent log')));
-				const pre = E('pre', { 'class': 'cbi-section', 'style': 'max-height:260px;overflow:auto;font-size:12px' });
-				pre.textContent = (r[1].lines || []).join('\n') || _('(no log entries yet)');
-				body.appendChild(pre);
+				const two = function(n) { return (n < 10 ? '0' : '') + n; };
+				const stamp = function(sec) {
+					const d = new Date(sec * 1000);
+					return two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+				};
+				// The texts are the daemon's, already in the page's language; they are only placed,
+				// newest first, a thing that happened again counted on its line ("(x3)").
+				const lines = (r[1].events || []).map(function(e) { return stamp(e.at) + '  ' + e.text + (e.again ? ' (x' + (e.again + 1) + ')' : ''); });
+				body.appendChild(E('h3', {}, _('Recent events')));
+				const list = E('pre', { 'class': 'cbi-section', 'style': 'max-height:260px;overflow:auto;font-size:12px' });
+				// An error from the call is worded by rpcError (a missing exec grant says what to do).
+				list.textContent = r[1].error ? T.rpcError(r[1].error) : (lines.join('\n') || _('(no events yet)'));
+				body.appendChild(list);
+				const pre = E('pre', { 'class': 'cbi-section', 'data-raw': 'log', 'style': 'max-height:260px;overflow:auto;font-size:12px;margin-top:6px' });
+				pre.textContent = (r[2].lines || []).join('\n') || _('(no log entries yet)');
+				body.appendChild(E('details', { 'style': 'margin-top:8px' }, [
+					E('summary', { 'style': 'cursor:pointer' }, _('Raw log (daemon output, not translated)')),
+					pre
+				]));
 			});
 		};
 		c.appendChild(row('', btn(_('Check again'), 'light', run)));

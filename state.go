@@ -17,7 +17,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -91,7 +90,7 @@ func loadState() (*State, error) {
 		}
 		// Unreadable is not logged out: the maintain loop ends on errNoState, and a permission
 		// or I/O error must reach the log and lastErr instead of ending it in silence.
-		return nil, fmt.Errorf("%s: %w", tr("设备态读取失败", "Device state cannot be read"), err)
+		return nil, biErrf("设备态读取失败: %w", "Device state cannot be read: %w", err)
 	}
 	s, perr := parseState(b)
 	if perr == nil {
@@ -102,11 +101,11 @@ func loadState() (*State, error) {
 	// auto-connects at boot had nothing to start from, for good.
 	bak, berr := os.ReadFile(main + stateBackup)
 	if berr != nil {
-		return nil, fmt.Errorf("%w（%s）", perr, tr("且没有可用的上一份副本", "and no usable previous copy"))
+		return nil, biErrf("%w（且没有可用的上一份副本）", "%w (and no usable previous copy)", perr)
 	}
 	s, berr = parseState(bak)
 	if berr != nil {
-		return nil, fmt.Errorf("%w（%s: %v）", perr, tr("上一份副本也不可用", "the previous copy is unusable too"), berr)
+		return nil, biErrf("%w（上一份副本也不可用: %v）", "%w (the previous copy is unusable too: %v)", perr, berr)
 	}
 	if stateFallbackLogged.CompareAndSwap(false, true) {
 		logf("state: %s is unusable (%v), using the previous copy %s%s", stateFile, perr, stateFile, stateBackup)
@@ -130,10 +129,10 @@ func dropOrphanStateBackup() {
 func parseState(b []byte) (*State, error) {
 	var s State
 	if err := json.Unmarshal(b, &s); err != nil {
-		return nil, fmt.Errorf("%s: %w", tr("设备态损坏", "Device state is corrupt"), err)
+		return nil, biErrf("设备态损坏: %w", "Device state is corrupt: %w", err)
 	}
 	if strings.TrimSpace(s.Token) == "" || strings.TrimSpace(s.SvcBase) == "" {
-		return nil, errors.New(tr("设备态不完整（缺少令牌或服务地址），请重新登录", "Device state is incomplete (token or service address missing): sign in again"))
+		return nil, biErrf("设备态不完整（缺少令牌或服务地址），请重新登录", "Device state is incomplete (token or service address missing): sign in again")
 	}
 	return &s, nil
 }
@@ -239,7 +238,7 @@ func clearState() error {
 	for _, p := range paths {
 		if _, err := os.Stat(p); err == nil {
 			if first == nil {
-				first = fmt.Errorf("%s: %s", tr("退出登录后仍未删除", "still present after logout"), p)
+				first = biErrf("退出登录后仍未删除: %s", "still present after logout: %s", p)
 			}
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) && first == nil {
@@ -249,8 +248,21 @@ func clearState() error {
 	return first
 }
 
+// regionLabel is the name of the preferred exit (or of the default one) in the page's
+// language: what the service sent for it (labelEn on an English page), else the built-in name
+// of the code.
 func (s *State) regionLabel() string {
-	return common.RegionNameFor(s.PreferredRegion, s.ExitRegion, "", nil)
+	english := uiLangIsEnglish()
+	code := s.PreferredRegion
+	if code == "" {
+		code = s.ExitRegion
+	}
+	for _, e := range s.Exits {
+		if e.Region == code {
+			return common.RegionLabelIn(code, e.Label, e.LabelEN, english)
+		}
+	}
+	return common.RegionNameForIn(s.PreferredRegion, s.ExitRegion, "", nil, english)
 }
 
 // regionAllowed checks a region code against the server-provided exits. Single-node

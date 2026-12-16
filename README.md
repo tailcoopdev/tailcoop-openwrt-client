@@ -97,6 +97,11 @@ tag builds and passes its tests on its own (`go build ./... && go test ./...`).
 service when it upgrades it, so that the new program is what runs (`0.1.1` left the daemon of
 the old version running until a reboot).
 
+`v0.1.3` is the source of the packages `0.1.3-r1`: the web interface follows the language LuCI
+is set to throughout - the names of the exits and the plans, the error messages and the daemon's
+recent happenings in that language (the "Recent log" block of the daemon's raw output became
+"Recent events"); the terms-of-service row of the sign-in card renders as three links again.
+
 ## Security
 
 The client holds nothing but the user's own credentials: a session token, a WireGuard key it

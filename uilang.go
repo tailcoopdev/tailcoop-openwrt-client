@@ -20,6 +20,13 @@ var (
 	uiLang   = "zh" // "zh" or "en", guarded by uiLangMu
 )
 
+// isEnglishLang says whether a language name ("en", "en-US", …) asks for English; anything
+// else keeps Chinese. The page's language goes through here, and so does the language a rpc
+// process names to the daemon with a control request (ctlReq.Lang).
+func isEnglishLang(lang string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "en")
+}
+
 // setUILang makes the following answers follow the page's language; anything but English keeps
 // Chinese. A request without a language leaves the current one alone.
 func setUILang(lang string) {
@@ -27,7 +34,7 @@ func setUILang(lang string) {
 		return
 	}
 	next := "zh"
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "en") {
+	if isEnglishLang(lang) {
 		next = "en"
 	}
 	uiLangMu.Lock()

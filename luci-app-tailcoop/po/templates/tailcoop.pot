@@ -297,7 +297,13 @@ msgstr ""
 msgid "Failed"
 msgstr ""
 
-msgid "Recent log"
+msgid "Recent events"
+msgstr ""
+
+msgid "(no events yet)"
+msgstr ""
+
+msgid "Raw log (daemon output, not translated)"
 msgstr ""
 
 msgid "(no log entries yet)"

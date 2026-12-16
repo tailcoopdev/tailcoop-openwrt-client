@@ -47,11 +47,20 @@ func RegionFor(ip string, overrides map[string]string) string {
 // Region codes map through RegionLabel (unknown codes render as-is, so a
 // server that already sends a display label keeps working).
 func RegionNameFor(regionCode, exitRegion, exitNode string, overrides map[string]string) string {
+	return RegionNameForIn(regionCode, exitRegion, exitNode, overrides, false)
+}
+
+// RegionNameForIn is RegionNameFor in the language the caller shows (english = true). The
+// legacy IP table (overrides) has Chinese names only: an English page says "Exit node" for it.
+func RegionNameForIn(regionCode, exitRegion, exitNode string, overrides map[string]string, english bool) string {
 	if regionCode != "" {
-		return RegionLabel(regionCode)
+		return RegionLabelIn(regionCode, "", "", english)
 	}
 	if exitRegion != "" {
-		return RegionLabel(exitRegion)
+		return RegionLabelIn(exitRegion, "", "", english)
+	}
+	if english {
+		return "Exit node"
 	}
 	return RegionFor(exitNode, overrides)
 }
@@ -64,15 +73,59 @@ func (c *Config) RegionName(overrides map[string]string) string {
 	return RegionNameFor(c.RegionCode, c.ExitRegion, c.ExitNode, overrides)
 }
 
+// regionLabelsZH is a region CODE in Chinese: the six codes the clients have always known. It
+// is what a service that sends no label falls back to, and it is left as it always was.
+//
+// regionLabelsEN is the same table in English, plus production's four newer exits (2026-11).
+// The service's own display names come first (ExitEntry.Label / LabelEN, from /vpn/wg/regions);
+// these are only the fallback. An English page must not show a bare code such as "phx".
+var (
+	regionLabelsZH = map[string]string{
+		"hk": "香港", "sg": "新加坡", "us": "美国", "usw": "美国西部", "jp": "日本", "de": "德国",
+	}
+	regionLabelsEN = map[string]string{
+		"hk": "Hong Kong", "sg": "Singapore", "us": "US", "usw": "US West", "jp": "Japan", "de": "Germany",
+		"phx": "US · Phoenix", "sjc": "US · San Jose", "fra": "Germany · Frankfurt", "ams": "Netherlands · Amsterdam",
+	}
+)
+
 // RegionLabel maps a region CODE (hk/sg/us…，来自服务端下发 exits) to the
 // user-facing label; unknown codes render as-is.
 func RegionLabel(code string) string {
-	if label, ok := map[string]string{
-		"hk": "香港", "sg": "新加坡", "us": "美国", "usw": "美国西部", "jp": "日本", "de": "德国",
-	}[code]; ok {
+	if label, known := regionLabelsZH[code]; known {
 		return label
 	}
 	return code
+}
+
+// RegionLabelEN is RegionLabel in English: unknown codes render as-is too.
+func RegionLabelEN(code string) string {
+	if label, known := regionLabelsEN[code]; known {
+		return label
+	}
+	return code
+}
+
+// RegionLabelIn is an exit's label in the language the caller shows (english = true): the name
+// the service sent for that language, else the built-in one of the code, else the code. An
+// English page never shows the Chinese label unless nothing else is known.
+func RegionLabelIn(code, label, labelEn string, english bool) string {
+	if english {
+		if labelEn != "" {
+			return labelEn
+		}
+		if en, known := regionLabelsEN[code]; known {
+			return en
+		}
+		if label != "" {
+			return label
+		}
+		return code
+	}
+	if label != "" {
+		return label
+	}
+	return RegionLabel(code)
 }
 
 // ExitForRegion 按区域码在服务端下发的 exits 中查找出口候选（P4-1r 卡面

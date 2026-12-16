@@ -18,7 +18,9 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string // 服务端已本地化的用户可读文案（中文）
-	Details map[string]any
+	// MessageEN 是服务端随 message 给出的英文说明（i18n，2026-12-16）；老服务端与动态文案没有，为空。
+	MessageEN string
+	Details   map[string]any
 	// RetryAfter 来自 429 响应的 Retry-After 头（秒数或 HTTP 日期）；0 表示未给出。
 	// 客户端重连退避据此决定等待时长，避免在限流窗口内空转（2026-12-01 真机踩到：
 	// 10 次/小时限流被反复重启打满，指数退避仍在 30s 一次地 hammer 服务端）。
@@ -38,6 +40,18 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("HTTP %d", e.Status)
 }
 
+// English 是英文页面展示用的说明：服务端给了英文就用它；设备被踢出是客户端自己的措辞，这里给
+// 对应的英文；其余与服务端的中文原话相同——英文页面也不替服务端猜一句。
+func (e *APIError) English() string {
+	if e.Code == "DEVICE_REVOKED" {
+		return "The device was signed out, sign in again"
+	}
+	if e.MessageEN != "" {
+		return e.MessageEN
+	}
+	return e.Error()
+}
+
 // Friendly 桌面 CLI/托盘展示用：保留服务端文案，补上常见状态的中文兜底。
 func (e *APIError) Friendly() string { return e.Error() }
 
@@ -46,20 +60,29 @@ func ParseAPIError(status int, body []byte) *APIError {
 	e := &APIError{Status: status}
 	var env struct {
 		Error struct {
-			Code    string         `json:"code"`
-			Message string         `json:"message"`
-			Details map[string]any `json:"details"`
+			Code      string         `json:"code"`
+			Message   string         `json:"message"`
+			MessageEN string         `json:"messageEn"`
+			Details   map[string]any `json:"details"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &env); err == nil && (env.Error.Code != "" || env.Error.Message != "") {
 		e.Code, e.Message, e.Details = env.Error.Code, env.Error.Message, env.Error.Details
+		e.MessageEN = env.Error.MessageEN
 		return e
 	}
+	// 服务端没有给统一错误体：按状态码兜底，两种语言各一句（与下面中文一一对应）。
 	e.Message = map[int]string{
 		http.StatusUnauthorized:       "登录已过期，请重新登录",
 		http.StatusForbidden:          "请求被拒绝（设备校验失败或账号停用），请重新登录",
 		http.StatusTooManyRequests:    "请求过于频繁，请稍后再试",
 		http.StatusServiceUnavailable: "服务暂不可用，请稍后再试",
+	}[status]
+	e.MessageEN = map[int]string{
+		http.StatusUnauthorized:       "Your login has expired, please sign in again",
+		http.StatusForbidden:          "Request refused (device check failed or the account is disabled), please sign in again",
+		http.StatusTooManyRequests:    "Too many requests, please try again later",
+		http.StatusServiceUnavailable: "The service is temporarily unavailable, please try again later",
 	}[status]
 	return e
 }
