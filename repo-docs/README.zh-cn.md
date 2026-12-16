@@ -110,8 +110,8 @@ init 脚本带上许可证头。程序本身没有变化：逐函数的指令都
 记录的修订号，以及随之变化的地址。版本号相同，`upgrade` 不会替换首次发布的那次安装；要替换的话：
 
 ```sh
-apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 25.12 及以上
-opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn                                   # 23.05 / 24.10
+apk update && apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn         # 25.12 及以上
+opkg update && opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn                                       # 23.05 / 24.10
 ```
 
 `0.1.1`（2026-12-15）是代码审查后的修复版，使用方式没有变化。路由器上不同的是：守护进程在连接中被杀
@@ -141,6 +141,11 @@ update && apk upgrade`（23.05、24.10：`opkg update && opkg upgrade`）。
 上面替换安装的 `apk del … && apk add …` 也一样：`del` 先卸掉已装的包，`add` 再从 GitHub 取新的。线路中途
 断开时，apk 把取到的装上并报出错（真机上见过：两个小的 LuCI 包取到了，4 MB 的 `tailcoop` 没取到），
 客户端因此缺失，线路好了把命令再执行一遍即可。
+
+先刷新索引，命令开头的 `apk update` 就是这个作用：`apk add` 按路由器上一次 `apk update` 留下的索引找包。
+发布刚切换的那段时间不刷新就执行，索引里写的还是上一个版本，而它的包已经不在这个地址——`del` 把包卸
+掉了，`add` 取不到它读到的那些，客户端因此缺失，要 `apk update` 之后再执行一次 `apk add` 才回来（2026-12-16
+发 0.1.3 替换 0.1.2 时在路由器上实测到）。
 
 opkg 那条 `install --force-reinstall` 是先卸掉已装的包、再去下载新的。到 GitHub 的线路中途断开时，旧的
 已卸、新的没装上；`/etc/tailcoop` 不受影响，线路恢复后把这条命令再执行一遍即可。

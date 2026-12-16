@@ -124,8 +124,8 @@ the addresses that depend on them. `upgrade` does not replace an installation of
 publication, because the version is the same; to replace it:
 
 ```sh
-apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn   # 25.12 and later
-opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn                                   # 23.05 / 24.10
+apk update && apk del luci-app-tailcoop luci-i18n-tailcoop-zh-cn tailcoop && apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn         # 25.12 and later
+opkg update && opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn                                       # 23.05 / 24.10
 ```
 
 Version `0.1.1` (2026-12-15) brings the fixes of a code review of the client; how it is used does
@@ -166,6 +166,12 @@ The same with the `apk del ... && apk add ...` above: `del` removes the packages
 fetches the new ones from GitHub. When the line fails in between, apk installs what it got and
 names the error - on a router the two small LuCI packages came through, the 4 MB `tailcoop` did
 not - and the client is missing until the command is run again.
+
+Update the index first, as the command begins by doing: `apk add` goes by the index the router
+kept from its last `apk update`. Run without that shortly after a release, the index still names
+the previous release, whose packages are no longer at this address - `del` has removed the
+packages, `add` cannot fetch the ones it read, and the client is missing until `apk update` and
+the `apk add` are run again (seen on a router on 2026-12-16, the day 0.1.3 replaced 0.1.2).
 
 That opkg `install --force-reinstall` removes the installed packages before it downloads the new
 ones. When the line to GitHub is cut off in between, the old ones are gone and the new ones are
