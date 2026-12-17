@@ -174,6 +174,13 @@ and the English names of the exits itself, and the browser sign-in page of the a
 is in the language of the browser. With `0.1.4` installed: `apk update && apk upgrade` (23.05,
 24.10: `opkg update && opkg upgrade`).
 
+Version `0.1.6` (2026-12-17) finishes the English of the self-test on the systems the client
+installs itself on (ASUSWrt-Merlin, DD-WRT, Padavan, FreshTomato, Keenetic, OPNsense, VyOS): with
+a page in English two of its lines were still Chinese there - the firewall and the DNS check - and
+so were the hints it shows while the daemon is down and before the sign-in. On OpenWrt the package
+does what `0.1.5` did. With `0.1.5` installed: `apk update && apk upgrade` (23.05, 24.10: `opkg
+update && opkg upgrade`).
+
 That is for an installation made from the repository, as the steps above do it. An installation
 made from downloaded package files (`apk add ./file.apk`) is pinned by apk to those files, and
 `upgrade` leaves it as it is; the `apk del ... && apk add ...` above moves it to the repository's
@@ -215,7 +222,7 @@ package of an architecture is exactly the file whose checksum `BUILD-INFO.txt` l
 
 The client in these packages is free software. Its source code is published at
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client):
-the tag `v<version>` there holds the source of that version (`v0.1.5` is the source of the
+the tag `v<version>` there holds the source of that version (`v0.1.6` is the source of the
 current packages), and the packages here were built and packaged with the scripts of that tag.
 (The tag `v0.1.0` of this repository keeps the first
 publication of `0.1.0`, made with an earlier revision of those scripts: its metadata names the

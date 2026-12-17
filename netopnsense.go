@@ -210,32 +210,32 @@ func (p *opnsensePlatform) FirewallRemove() {
 
 func (p *opnsensePlatform) FirewallCheck() check {
 	if _, err := exec.LookPath("pfctl"); err != nil {
-		return check{"防火墙 NAT", false, "缺失 pfctl：LAN 设备将无法经隧道出网"}
+		return check{tr("防火墙 NAT", "Firewall NAT"), false, tr("缺失 pfctl：LAN 设备将无法经隧道出网", "pfctl is missing: LAN devices cannot leave through the tunnel")}
 	}
 	if !fileExists(opnPluginInc) || !anchorPresent() {
-		return check{"防火墙 NAT", false, "未配置：首次连接时自动添加（pf anchor tailcoop）"}
+		return check{tr("防火墙 NAT", "Firewall NAT"), false, tr("未配置：首次连接时自动添加（pf anchor tailcoop）", "Not configured: added on first connect (pf anchor tailcoop)")}
 	}
 	// `match ... nat-to` is a filter rule: pfctl lists it under -sr, not -sn (seen on 26.7).
 	out, _ := exec.Command("pfctl", "-a", opnAnchor, "-sr").CombinedOutput()
 	if !strings.Contains(string(out), "nat-to") {
-		return check{"防火墙 NAT", false, "未配置：首次连接时自动添加（pf anchor tailcoop）"}
+		return check{tr("防火墙 NAT", "Firewall NAT"), false, tr("未配置：首次连接时自动添加（pf anchor tailcoop）", "Not configured: added on first connect (pf anchor tailcoop)")}
 	}
-	return check{"防火墙 NAT", true, "已配置（pf anchor tailcoop：nat-to + pass quick）"}
+	return check{tr("防火墙 NAT", "Firewall NAT"), true, tr("已配置（pf anchor tailcoop：nat-to + pass quick）", "Configured (pf anchor tailcoop: nat-to + pass quick)")}
 }
 
 func (p *opnsensePlatform) DNSCheck() check {
 	ok := processRuns("unbound")
 	return check{"unbound", ok, map[bool]string{
-		true:  "可用（连接后上游切到隧道 DNS：unbound.opnsense.d/tailcoop.conf）",
-		false: "未运行：路由器自身 DNS 不会切到隧道（Unbound 服务）",
+		true:  tr("可用（连接后上游切到隧道 DNS：unbound.opnsense.d/tailcoop.conf）", "Available (after connecting the upstream switches to the tunnel DNS: unbound.opnsense.d/tailcoop.conf)"),
+		false: tr("未运行：路由器自身 DNS 不会切到隧道（Unbound 服务）", "Not running: the router's own DNS does not switch to the tunnel (Unbound service)"),
 	}[ok]}
 }
 
 func (*opnsensePlatform) DaemonStartHint() string {
-	return opnRCD + " start（开机由 rc.d 自动执行：" + opnRCD + "）"
+	return tr(opnRCD+" start（开机由 rc.d 自动执行："+opnRCD+"）", opnRCD+" start (started at boot by rc.d: "+opnRCD+")")
 }
 func (*opnsensePlatform) LoginHint() string {
-	return fmt.Sprintf("尚未登录：打开 Web 界面 http://<路由器 IP>:%d 登录（或 tailcoop login）", webReportedPort())
+	return fmt.Sprintf(tr("尚未登录：打开 Web 界面 http://<路由器 IP>:%d 登录（或 tailcoop login）", "Not signed in: open the web interface http://<router IP>:%d and sign in (or run tailcoop login)"), webReportedPort())
 }
 func (*opnsensePlatform) WebUIDefault() bool { return true }
 

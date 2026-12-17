@@ -387,22 +387,22 @@ func (p *linuxPlatform) Reassert(dns []string) {
 
 func (p *linuxPlatform) FirewallCheck() check {
 	if iptablesBin() == "" {
-		return check{"防火墙 NAT", false, "缺失 iptables：LAN 设备将无法经隧道出网"}
+		return check{tr("防火墙 NAT", "Firewall NAT"), false, tr("缺失 iptables：LAN 设备将无法经隧道出网", "iptables is missing: LAN devices cannot leave through the tunnel")}
 	}
 	out, _ := exec.Command(iptablesBin(), "-t", "nat", "-S", "POSTROUTING").Output()
 	ok := strings.Contains(string(out), "-o tailcoop0 -j MASQUERADE") || strings.Contains(string(out), "--out-interface tailcoop0 --jump MASQUERADE")
-	return check{"防火墙 NAT", ok, map[bool]string{true: "已配置（tailcoop0 masq + 转发）", false: "未配置：首次连接时自动添加"}[ok]}
+	return check{tr("防火墙 NAT", "Firewall NAT"), ok, map[bool]string{true: tr("已配置（tailcoop0 masq + 转发）", "Configured (tailcoop0 masq + forwarding)"), false: tr("未配置：首次连接时自动添加", "Not configured: added on first connect")}[ok]}
 }
 
 func (p *linuxPlatform) DNSCheck() check {
 	if p.dnsManual() {
-		return check{"DNS", false, "未接管：Keenetic 用自带 DNS 代理（非 dnsmasq）。请在 Web 界面把上网连接的 DNS 服务器指向隧道 DNS，否则局域网设备的域名查询不走隧道"}
+		return check{"DNS", false, tr("未接管：Keenetic 用自带 DNS 代理（非 dnsmasq）。请在 Web 界面把上网连接的 DNS 服务器指向隧道 DNS，否则局域网设备的域名查询不走隧道", "Not taken over: Keenetic uses its own DNS proxy (not dnsmasq). Point the DNS servers of the Internet connection at the tunnel DNS in the web interface, or the domain lookups of the LAN devices do not go through the tunnel")}
 	}
 	out, err := exec.Command("pidof", "dnsmasq").Output()
 	if err != nil || strings.TrimSpace(string(out)) == "" {
-		return check{"dnsmasq", false, "未运行：路由器自身 DNS 不会切到隧道"}
+		return check{"dnsmasq", false, tr("未运行：路由器自身 DNS 不会切到隧道", "Not running: the router's own DNS does not switch to the tunnel")}
 	}
-	return check{"dnsmasq", true, fmt.Sprintf("可用（上游文件 %s，连接后切到隧道 DNS）", p.dnsmasqResolvFile())}
+	return check{"dnsmasq", true, fmt.Sprintf(tr("可用（上游文件 %s，连接后切到隧道 DNS）", "Available (upstream file %s; switches to the tunnel DNS once connected)"), p.dnsmasqResolvFile())}
 }
 
 // dnsManual: firmwares whose resolver is not dnsmasq (Keenetic's ndns). The tunnel DNS must be
@@ -412,15 +412,15 @@ func (p *linuxPlatform) dnsManual() bool { return p.flavor == "keenetic" }
 func (p *linuxPlatform) DaemonStartHint() string {
 	switch p.flavor {
 	case "merlin":
-		return "/jffs/tailcoop/start.sh（开机由 /jffs/scripts/nat-start 自动执行）"
+		return tr("/jffs/tailcoop/start.sh（开机由 /jffs/scripts/nat-start 自动执行）", "/jffs/tailcoop/start.sh (started at boot by /jffs/scripts/nat-start)")
 	case "ddwrt":
-		return "/jffs/tailcoop/start.sh（命令 → 启动；或重启路由器）"
+		return tr("/jffs/tailcoop/start.sh（命令 → 启动；或重启路由器）", "/jffs/tailcoop/start.sh (Administration > Commands > Startup; or reboot the router)")
 	case "padavan":
-		return "/etc/storage/tailcoop/start.sh（开机由 started_script.sh 自动执行）"
+		return tr("/etc/storage/tailcoop/start.sh（开机由 started_script.sh 自动执行）", "/etc/storage/tailcoop/start.sh (started at boot by started_script.sh)")
 	case "tomato":
-		return "/jffs/tailcoop/start.sh（开机由 nvram script_init 自动执行：系统管理 → 脚本 → 初始化）"
+		return tr("/jffs/tailcoop/start.sh（开机由 nvram script_init 自动执行：系统管理 → 脚本 → 初始化）", "/jffs/tailcoop/start.sh (started at boot through nvram script_init: Administration > Scripts > Init)")
 	case "keenetic":
-		return "/opt/tailcoop/start.sh（开机由 /opt/etc/init.d/S99tailcoop start 自动执行）"
+		return tr("/opt/tailcoop/start.sh（开机由 /opt/etc/init.d/S99tailcoop start 自动执行）", "/opt/tailcoop/start.sh (started at boot by /opt/etc/init.d/S99tailcoop start)")
 	}
 	return "tailcoop tunneld"
 }
@@ -429,7 +429,7 @@ func (p *linuxPlatform) DaemonStartHint() string {
 // itself holds makes the daemon move to the next one (koolcenter cfg_server on 7788, measured
 // on an RT-AX58U), and the default would send the user to that other service.
 func (p *linuxPlatform) LoginHint() string {
-	return fmt.Sprintf("尚未登录：打开 Web 界面 http://<路由器 IP>:%d 登录（或 tailcoop login）", webReportedPort())
+	return fmt.Sprintf(tr("尚未登录：打开 Web 界面 http://<路由器 IP>:%d 登录（或 tailcoop login）", "Not signed in: open the web interface http://<router IP>:%d and sign in (or run tailcoop login)"), webReportedPort())
 }
 
 func (*linuxPlatform) WebUIDefault() bool { return true }

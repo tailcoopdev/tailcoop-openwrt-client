@@ -75,8 +75,14 @@ func socketPath() string {
 }
 
 // errNoState is what loadState returns without a state file: not signed in (the message is the
-// platform's login hint). The maintain loop ends on it, unlike on a corrupt file.
-var errNoState = errors.New(plat.LoginHint())
+// platform's login hint). The maintain loop ends on it, unlike on a corrupt file. It is one
+// value, and its message is asked for when it is shown: the hint follows the language of the
+// page, which a text fixed when the program starts could not.
+var errNoState error = notSignedIn{}
+
+type notSignedIn struct{}
+
+func (notSignedIn) Error() string { return plat.LoginHint() }
 
 func loadState() (*State, error) {
 	main := statePath()

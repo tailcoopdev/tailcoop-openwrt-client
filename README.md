@@ -126,6 +126,12 @@ page. The exit that was named only "US" is named after its city now, "US · Bost
 updated at the same time: it sends the English error messages and the English names of the exits
 itself, and the browser sign-in page of the account device code is in the language of the browser.
 
+`v0.1.6` is the source of the packages `0.1.6-r1`. It finishes the English of the self-test on the
+systems the client installs itself on (ASUSWrt-Merlin, DD-WRT, Padavan, FreshTomato, Keenetic,
+OPNsense, VyOS): with a page in English two of its lines were still Chinese there - the firewall
+and the DNS check - and so were the hints shown while the daemon is down and before the sign-in.
+On OpenWrt the package does what `0.1.5` did.
+
 ## Security
 
 The client holds nothing but the user's own credentials: a session token, a WireGuard key it

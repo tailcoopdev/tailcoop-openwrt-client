@@ -145,6 +145,10 @@ update && apk upgrade`（23.05、24.10：`opkg update && opkg upgrade`）。
 服务端同时更新了：此后出口的英文名和服务端报错的英文由服务端自己下发，母鸡账号登录打开的浏览器登录页也按
 浏览器语言显示。已经装了 `0.1.4` 的：`apk update && apk upgrade`（23.05、24.10：`opkg update && opkg upgrade`）。
 
+`0.1.6`（2026-12-17）补齐客户端自己安装的那些系统（梅林、DD-WRT、Padavan、FreshTomato、Keenetic、OPNsense、VyOS）
+上自检的英文：英文页面里自检有两行还是中文（防火墙和 DNS 两项），后台服务没在运行时和未登录时的提示也是。
+OpenWrt 上的包和 `0.1.5` 做的事一样。已经装了 `0.1.5` 的：`apk update && apk upgrade`（23.05、24.10：`opkg update && opkg upgrade`）。
+
 这说的是按上面的步骤从软件源安装的实例。用下载下来的包文件安装的实例（`apk add ./文件.apk`）被 apk
 钉在那几个文件上，`upgrade` 不会动它；用上面替换安装的 `apk del … && apk add …` 就换成软件源的版本，
 `/etc/tailcoop` 同样保留。
@@ -182,7 +186,7 @@ LICENSE                 客户端的许可证（GNU 通用公共许可证第 2 �
 
 包里的客户端是自由软件，源码发布在
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client)：
-各版本的源码即其中的同名标签（当前包对应 `v0.1.5`），这里的包就是用该标签的脚本由这份源码构建、打包的。
+各版本的源码即其中的同名标签（当前包对应 `v0.1.6`），这里的包就是用该标签的脚本由这份源码构建、打包的。
 （本仓库的标签 `v0.1.0` 保留的是 0.1.0 的首次发布，当时用的是这些脚本的较早版本：包的元数据
 里是旧的维护者和一个已不存在的仓库地址。）
 

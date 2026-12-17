@@ -50,7 +50,7 @@ import (
 	"github.com/tailcoopdev/tailcoop-openwrt-client/common/wgconfig"
 )
 
-const version = "0.1.5"
+const version = "0.1.6"
 
 // ctl ops (see package comment).
 const (

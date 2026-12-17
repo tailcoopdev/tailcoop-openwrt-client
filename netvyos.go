@@ -246,28 +246,28 @@ func hasRule(chain, rule string) bool {
 
 func (p *vyosPlatform) FirewallCheck() check {
 	if _, err := exec.LookPath("nft"); err != nil {
-		return check{"防火墙 NAT", false, "缺失 nft：LAN 设备将无法经隧道出网"}
+		return check{tr("防火墙 NAT", "Firewall NAT"), false, tr("缺失 nft：LAN 设备将无法经隧道出网", "nft is missing: LAN devices cannot leave through the tunnel")}
 	}
 	if _, ok := nftChain(vyosFwdChain); ok && !(hasRule(vyosFwdChain, `iifname "tailcoop0"`) && hasRule(vyosFwdChain, `oifname "tailcoop0"`)) {
-		return check{"防火墙 NAT", false, "未配置：首次连接时自动添加（VyOS 防火墙转发链）"}
+		return check{tr("防火墙 NAT", "Firewall NAT"), false, tr("未配置：首次连接时自动添加（VyOS 防火墙转发链）", "Not configured: added on first connect (VyOS firewall forward chain)")}
 	}
 	if !hasRule(vyosNatChain, nftMasq) && !hasRule(ownNatChain, nftMasq) {
-		return check{"防火墙 NAT", false, "未配置：首次连接时自动添加（nftables masq）"}
+		return check{tr("防火墙 NAT", "Firewall NAT"), false, tr("未配置：首次连接时自动添加（nftables masq）", "Not configured: added on first connect (nftables masq)")}
 	}
-	return check{"防火墙 NAT", true, "已配置（tailcoop0 accept + masq，nftables）"}
+	return check{tr("防火墙 NAT", "Firewall NAT"), true, tr("已配置（tailcoop0 accept + masq，nftables）", "Configured (tailcoop0 accept + masq, nftables)")}
 }
 
 func (p *vyosPlatform) DNSCheck() check {
 	if p.recursor() {
 		ok := processRuns("pdns_recursor")
 		return check{"pdns-recursor", ok, map[bool]string{
-			true:  "可用（连接后上游切到隧道 DNS：recursor.forward-zones.conf）",
-			false: "未运行：路由器自身 DNS 不会切到隧道（service dns forwarding）",
+			true:  tr("可用（连接后上游切到隧道 DNS：recursor.forward-zones.conf）", "Available (after connecting the upstream switches to the tunnel DNS: recursor.forward-zones.conf)"),
+			false: tr("未运行：路由器自身 DNS 不会切到隧道（service dns forwarding）", "Not running: the router's own DNS does not switch to the tunnel (service dns forwarding)"),
 		}[ok]}
 	}
 	return p.linuxPlatform.DNSCheck()
 }
 
 func (*vyosPlatform) DaemonStartHint() string {
-	return "/config/tailcoop/start.sh（开机由 /config/scripts/vyos-postconfig-bootup.script 自动执行）"
+	return tr("/config/tailcoop/start.sh（开机由 /config/scripts/vyos-postconfig-bootup.script 自动执行）", "/config/tailcoop/start.sh (started at boot by /config/scripts/vyos-postconfig-bootup.script)")
 }

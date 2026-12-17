@@ -4,6 +4,13 @@
 package main
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"strconv"
+	"strings"
 	"testing"
 	"unicode"
 )
@@ -104,5 +111,107 @@ func TestPageTextsInBothLanguages(t *testing.T) {
 	}
 	if got := legalLinks("")[0].Label; got != "服务条款" {
 		t.Fatalf("legal link = %q in Chinese, want 服务条款", got)
+	}
+}
+
+func isTrCall(c *ast.CallExpr) bool {
+	id, ok := c.Fun.(*ast.Ident)
+	return ok && id.Name == "tr" && len(c.Args) == 2
+}
+
+// hanOutsideTr lists the Chinese string literals under n, not counting what is the Chinese
+// argument of a tr() call: those are the ones the page would show as they are.
+func hanOutsideTr(fset *token.FileSet, n ast.Node) []string {
+	var bad []string
+	chineseArg := map[ast.Node]bool{}
+	ast.Inspect(n, func(x ast.Node) bool {
+		if c, ok := x.(*ast.CallExpr); ok && isTrCall(c) {
+			ast.Inspect(c.Args[0], func(y ast.Node) bool { chineseArg[y] = true; return true })
+		}
+		return true
+	})
+	ast.Inspect(n, func(x ast.Node) bool {
+		if chineseArg[x] {
+			return false
+		}
+		if lit, ok := x.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if s, err := strconv.Unquote(lit.Value); err == nil && hasHan(s) {
+				bad = append(bad, fmt.Sprintf("%s: %q", fset.Position(lit.Pos()), s))
+			}
+		}
+		return true
+	})
+	return bad
+}
+
+// Every self-test text of every platform follows the language of the page. The platforms the
+// client installs itself on (ASUSWrt-Merlin and other Linux boxes, OPNsense, VyOS) read the
+// system's own tools, so no test can run their checks on another machine: the sources are read
+// instead. In a check{...} literal Chinese is allowed only as the first argument of tr(), and
+// the English argument of every tr() holds no Chinese. Found on a router with an English
+// interface: two of the eight lines of the self-test were Chinese.
+func TestEverySelfTestTextHasAnEnglishVariant(t *testing.T) {
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bad []string
+	checks, trs := 0, 0
+	for _, pkg := range pkgs {
+		for _, f := range pkg.Files {
+			ast.Inspect(f, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CompositeLit:
+					if id, ok := x.Type.(*ast.Ident); ok && id.Name == "check" {
+						checks++
+						bad = append(bad, hanOutsideTr(fset, x)...)
+					}
+				case *ast.CallExpr:
+					if isTrCall(x) {
+						trs++
+						bad = append(bad, hanOutsideTr(fset, x.Args[1])...)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if checks < 20 || trs < 80 {
+		t.Fatalf("the scan sees %d check literals and %d tr() calls: it does not read the sources", checks, trs)
+	}
+	for _, b := range bad {
+		t.Errorf("Chinese outside the first argument of tr(): %s", b)
+	}
+}
+
+// The hints of every platform follow the language of the page as well: how the daemon is started
+// (the self-test says it while the daemon is down, and so does a failure that reaches it) and how
+// to sign in (the answer of a command that needs a sign-in). The platforms the client installs
+// itself on are made here directly; their hints read nothing but the flavor. errNoState carries
+// the login hint and is asked for its text when it is shown.
+func TestHintsOfEveryPlatformFollowTheLanguage(t *testing.T) {
+	defer func() { uiLang = "zh" }()
+	var platforms []platform
+	for _, flavor := range []string{"merlin", "ddwrt", "padavan", "tomato", "keenetic", ""} {
+		platforms = append(platforms, &linuxPlatform{flavor: flavor})
+	}
+	platforms = append(platforms, &opnsensePlatform{}, &vyosPlatform{}, &openwrtPlatform{})
+	uiLang = "en"
+	for _, p := range platforms {
+		for _, s := range []string{p.DaemonStartHint(), p.LoginHint()} {
+			if s == "" || hasHan(s) {
+				t.Errorf("%T: English hint is empty or Chinese: %q", p, s)
+			}
+		}
+	}
+	if hasHan(errNoState.Error()) {
+		t.Errorf("errNoState in English is Chinese: %q", errNoState.Error())
+	}
+	uiLang = "zh"
+	for _, p := range platforms {
+		if !hasHan(p.LoginHint()) {
+			t.Errorf("%T: the Chinese login hint lost its Chinese: %q", p, p.LoginHint())
+		}
 	}
 }
