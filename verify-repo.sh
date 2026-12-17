@@ -6,6 +6,8 @@
 #   ./verify-repo.sh                 # dist/repo, containers removed at the end
 #   ./verify-repo.sh --keep          # keep them (docker exec tc-rel-2512 ...)
 #   REPO=<dir> ./verify-repo.sh
+#   PREV=<tree> ./verify-repo.sh   # PREV: the signed tree of the previous release - then
+#                                  # the upgrade commands of the install documents are run
 #
 #   25.12  apk   key -> /etc/apk/keys/tailcoop.pem, the feed is the index file (packages.adb)
 #          (x86_64, and arm64 through the stock armv8 image: apk checks the package's
@@ -29,14 +31,23 @@
 #     different binary in. Nothing comes from the Internet for that: the copy is served by a
 #     second httpd on the throwaway network, and the containers already hold the dependencies.
 #
-# Before any container: the package recipe stops without the binary hash (tailcoop/hash.mk), and
-# the install documents name the fingerprints of the keys this tree ships.
+# Before any container: the package recipe stops without the binary hash (tailcoop/hash.mk), the
+# install documents name the fingerprints of the keys this tree ships, and they name the same
+# upgrade commands in both languages - with the package names on opkg, where `opkg upgrade`
+# without them prints its usage and upgrades nothing (the release notes of 0.1.3 to 0.1.6 offered
+# it without; nothing had read them). With PREV those commands are then run, from the previous
+# release to this one, in a container per package manager generation.
 # The containers are this script's own (fixed names, as ../e2e/run.sh does with owrt/wgmock).
 set -eu
 cd "$(dirname "$0")"
 
 REPO=$(cd "${REPO:-dist/repo}" && pwd)
 [ -f "$REPO/.tailcoop-openwrt-repo" ] || { echo "$REPO is not a tree made by release-repo.sh" >&2; exit 2; }
+# PREV: the signed tree of the previous release (the dist/repo of its tag; optional). With it the
+# upgrade commands the install documents name are run in containers that hold that release: a
+# router on it has to arrive at this one with exactly what the documents say. Without it those
+# commands are read as text only, and the run says so at the end.
+PREV=${PREV:-}
 VERSION=$(sed -nE 's/^const version = "([^"]+)".*/\1/p' daemon.go)
 ARCH=x86_64
 ARM_ARCH=aarch64_generic
@@ -62,7 +73,8 @@ FP=$(ls "$REPO/keys" | grep -E '^[0-9a-f]{16}$' || true)
 [ -n "$FP" ] || { echo "no opkg key (16 hex digits) in $REPO/keys" >&2; exit 2; }
 
 cleanup() {
-	docker rm -f $HTTP $TAMPER_HTTP tc-rel-2512 tc-rel-2512-arm8 tc-rel-2410 tc-rel-2305 >/dev/null 2>&1 || true
+	docker rm -f $HTTP $TAMPER_HTTP tc-rel-prev tc-rel-2512 tc-rel-2512-upg tc-rel-2512-arm8 \
+		tc-rel-2410 tc-rel-2410-upg tc-rel-2305 tc-rel-2305-upg >/dev/null 2>&1 || true
 	docker network rm "$NET" >/dev/null 2>&1 || true
 }
 # On failure keep the containers for inspection (docker exec tc-rel-2512 ...).
@@ -131,6 +143,28 @@ for k in tailcoop.pem "$FP"; do
 	done
 	echo "ok: keys/$k  $sum"
 done
+
+step "the install documents name the upgrade commands, and on opkg they name the packages"
+# The lines are taken as a reader copies them from the code block of the documents. `opkg upgrade`
+# takes package names: without them it prints its usage and upgrades nothing (24.10.8, 23.05.6).
+upg_lines() { grep -E '^(apk|opkg) update && [a-z]+ upgrade' "$1" | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//'; }
+EN_UPG=$(upg_lines "$REPO/README.md")
+[ -n "$EN_UPG" ] || fail "$REPO/README.md has no line 'apk update && ... upgrade' or 'opkg update && ... upgrade'"
+[ "$EN_UPG" = "$(upg_lines "$REPO/README.zh-cn.md")" ] || fail "the upgrade lines differ between README.md and README.zh-cn.md"
+APK_UPG=$(printf '%s\n' "$EN_UPG" | grep '^apk ' | head -n 1)
+OPKG_UPG=$(printf '%s\n' "$EN_UPG" | grep '^opkg ' | head -n 1)
+[ -n "$APK_UPG" ] && [ -n "$OPKG_UPG" ] || fail "the documents name one line for apk and one for opkg: $(printf '%s' "$EN_UPG")"
+[ "$OPKG_UPG" = "opkg update && opkg upgrade tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn" ] \
+	|| fail "the opkg line does not end in the three package names: $OPKG_UPG"
+# And nowhere else either: a line broken over two lines reads as one here.
+for doc in README.md README.zh-cn.md; do
+	if tr '\n' ' ' < "$REPO/$doc" | grep -qE '`opkg +update +&& +opkg +upgrade`'; then
+		fail "$REPO/$doc names \`opkg update && opkg upgrade\` without the packages somewhere"
+	fi
+done
+echo "ok: $APK_UPG"
+echo "ok: $OPKG_UPG"
+echo "ok: no sentence of either document offers opkg upgrade without the packages"
 
 flip_byte() { # flip_byte <file>: change exactly one byte in the middle of the file
 	f=$1
@@ -205,13 +239,21 @@ official_feeds() { # official_feeds <container> [archive]: from archive.openwrt.
 	# harmless, a missing list is not. The verdict is part of that: as one more separate update
 	# it now and then condemned feeds that are reachable. On a loaded machine the failures come
 	# in runs (a release met four in a row, twice), so the update is given up to 12 tries.
+	# The update runs to its end before its output is read. Read through a pipe that closes at
+	# the first failure (grep -q), opkg is cut off mid-update: the lists after the failing one
+	# are never fetched in that try, and it goes on as an orphan holding the lock, which the next
+	# try meets ("Could not obtain administrative lock" - words that are not looked for, so not
+	# a verdict either; seen as four opkg at once in a container). An opkg left over is waited
+	# for, and the exit status counts.
 	try=0
 	while :; do
-		verdict=$(ctr "$1" 'opkg update 2>&1 | grep -q "Failed to download" && echo FAILED || echo reachable')
+		verdict=$(ctr "$1" 'while pidof opkg >/dev/null 2>&1; do sleep 2; done
+			opkg update >/tmp/opkg-update.out 2>&1
+			if [ $? -eq 0 ] && ! grep -q "Failed to download" /tmp/opkg-update.out; then echo reachable; else echo FAILED; fi')
 		if [ "$verdict" = "reachable" ]; then break; fi
 		try=$((try + 1))
 		if [ "$try" -ge 12 ]; then break; fi
-		echo "note: an official list did not download (attempt $try), updating again"
+		echo "note: an official list did not download (attempt $try): $(ctr "$1" 'grep -m1 "Failed to download\|Could not obtain" /tmp/opkg-update.out' | sed 's/.*Failed to download //' | cut -c1-150), updating again"
 		sleep 5
 	done
 	label="official feeds reachable (kmod-tun and ip-full come from there)${2:+, archive.openwrt.org}"
@@ -220,19 +262,10 @@ official_feeds() { # official_feeds <container> [archive]: from archive.openwrt.
 }
 
 # One opkg generation: the list's signature decides whether the feed exists for opkg at all.
-opkg_feed() { # opkg_feed <container>
+# `opkg install tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn`, then the check that all three
+# are installed - each by its own line, so that luci-app-tailcoop's cannot pass for tailcoop's.
+opkg_install_all() { # opkg_install_all <container>
 	c=$1
-	# The rootfs image has no /var/lock: on a router boot creates it before opkg runs.
-	ctr "$c" 'mkdir -p /var/lock'
-	official_feeds "$c"
-	ctr "$c" "echo 'src/gz tailcoop http://$HTTP/opkg/$ARCH' >> /etc/opkg/customfeeds.conf"
-	expect_in "$c" "opkg update reaches the feed" "/opkg/$ARCH/Packages.gz" -- 'opkg update'
-	expect_in "$c" "without the key opkg rejects the list" "Signature check failed" -- 'opkg update'
-	refute_in "$c" "the rejected list is not kept" "tailcoop" -- 'ls /var/opkg-lists/'
-	refused_in "$c" "without the key nothing installs from it" -- 'opkg install luci-app-tailcoop'
-	expect_in "$c" "and opkg says why" "Unknown package 'luci-app-tailcoop'" -- 'opkg install luci-app-tailcoop 2>&1 || true'
-	ctr "$c" "mkdir -p /etc/opkg/keys && wget -qO /etc/opkg/keys/$FP http://$HTTP/keys/$FP"
-	expect_in "$c" "opkg update with the key" "Signature check passed" -- 'opkg update'
 	expect_in "$c" "opkg install luci-app-tailcoop luci-i18n-tailcoop-zh-cn" "Configuring luci-i18n-tailcoop-zh-cn" -- \
 		'opkg install luci-app-tailcoop luci-i18n-tailcoop-zh-cn'
 	# A dependency of tailcoop that does not download (the official mirrors answer 503 now and then)
@@ -257,6 +290,22 @@ opkg_feed() { # opkg_feed <container>
 	for p in tailcoop luci-app-tailcoop luci-i18n-tailcoop-zh-cn; do
 		expect_in "$c" "installed: $p" "$p - " -- "opkg list-installed | grep '^$p - '"
 	done
+}
+
+opkg_feed() { # opkg_feed <container>
+	c=$1
+	# The rootfs image has no /var/lock: on a router boot creates it before opkg runs.
+	ctr "$c" 'mkdir -p /var/lock'
+	official_feeds "$c"
+	ctr "$c" "echo 'src/gz tailcoop http://$HTTP/opkg/$ARCH' >> /etc/opkg/customfeeds.conf"
+	expect_in "$c" "opkg update reaches the feed" "/opkg/$ARCH/Packages.gz" -- 'opkg update'
+	expect_in "$c" "without the key opkg rejects the list" "Signature check failed" -- 'opkg update'
+	refute_in "$c" "the rejected list is not kept" "tailcoop" -- 'ls /var/opkg-lists/'
+	refused_in "$c" "without the key nothing installs from it" -- 'opkg install luci-app-tailcoop'
+	expect_in "$c" "and opkg says why" "Unknown package 'luci-app-tailcoop'" -- 'opkg install luci-app-tailcoop 2>&1 || true'
+	ctr "$c" "mkdir -p /etc/opkg/keys && wget -qO /etc/opkg/keys/$FP http://$HTTP/keys/$FP"
+	expect_in "$c" "opkg update with the key" "Signature check passed" -- 'opkg update'
+	opkg_install_all "$c"
 	installed_ok "$c" "$SHA"
 }
 
@@ -329,6 +378,72 @@ expect_in tc-rel-2305 "stock image" "23.05" -- 'cat /etc/openwrt_release'
 opkg_feed tc-rel-2305
 step "23.05 (opkg): a package replaced under the unchanged signed list is refused"
 opkg_tamper tc-rel-2305
+
+# ---- the upgrade path: only with PREV=<signed tree of the previous release> ----
+if [ -z "$PREV" ]; then
+	echo
+	echo "note: the upgrade commands were checked as text only - PREV=<tree of the previous release> also runs them"
+else
+	PREV=$(cd "$PREV" && pwd)
+	[ -f "$PREV/.tailcoop-openwrt-repo" ] || fail "PREV=$PREV is not a tree made by release-repo.sh"
+	PREV_VER=$(sed -nE 's/^TailCoop OpenWrt packages ([0-9.]+)-[0-9]+$/\1/p' "$PREV/BUILD-INFO.txt")
+	[ -n "$PREV_VER" ] || fail "$PREV/BUILD-INFO.txt does not name a package version"
+	[ "$PREV_VER" != "$VERSION" ] || fail "PREV=$PREV is this release ($VERSION): the previous one is needed"
+	docker run -d --name tc-rel-prev --network "$NET" -v "$PREV":/www:ro busybox httpd -f -p 80 -h /www >/dev/null
+	expect_in tc-rel-prev "the previous release is served" "packages $PREV_VER-" -- 'wget -qO- http://127.0.0.1/BUILD-INFO.txt'
+
+	step "25.12 (apk, x86_64): the documented command takes $PREV_VER to $VERSION"
+	c=tc-rel-2512-upg
+	docker run -d --privileged --platform linux/amd64 --name "$c" --network "$NET" "$IMG_2512" sleep infinity >/dev/null
+	ctr "$c" 'mkdir -p /var/lock'
+	ctr "$c" "echo 'http://tc-rel-prev/apk/$ARCH/packages.adb' > /etc/apk/repositories.d/tailcoop.list"
+	ctr "$c" 'wget -qO /etc/apk/keys/tailcoop.pem http://tc-rel-prev/keys/tailcoop.pem'
+	expect_in "$c" "apk update from the previous release" "OK:" -- 'apk update'
+	expect_in "$c" "the previous release, installed by name as the documents install" "tailcoop-$PREV_VER-r" -- \
+		'apk add luci-app-tailcoop luci-i18n-tailcoop-zh-cn >/dev/null 2>&1; apk info tailcoop'
+	ctr "$c" "echo 'http://$HTTP/apk/$ARCH/packages.adb' > /etc/apk/repositories.d/tailcoop.list"
+	expect_in "$c" "the documented apk line brings this release" "Upgrading tailcoop ($PREV_VER-r" -- "$APK_UPG"
+	expect_in "$c" "and the client is this release" "tailcoop-$VERSION-r" -- 'apk info tailcoop'
+	installed_ok "$c" "$SHA"
+
+	for gen in 2410 2305; do
+		name=$(echo "$gen" | sed 's/\(..\)\(..\)/\1.\2/')
+		eval "img=\$IMG_$gen"
+		c=tc-rel-$gen-upg
+		step "$name (opkg): the documented command takes $PREV_VER to $VERSION"
+		docker run -d --privileged --platform linux/amd64 --name "$c" --network "$NET" "$img" sleep infinity >/dev/null
+		ctr "$c" 'mkdir -p /var/lock'
+		official_feeds "$c"
+		ctr "$c" "echo 'src/gz tailcoop http://tc-rel-prev/opkg/$ARCH' >> /etc/opkg/customfeeds.conf"
+		ctr "$c" "mkdir -p /etc/opkg/keys && wget -qO /etc/opkg/keys/$FP http://tc-rel-prev/keys/$FP"
+		expect_in "$c" "opkg update from the previous release" "/opkg/$ARCH/Packages.gz" -- 'opkg update'
+		opkg_install_all "$c"
+		expect_in "$c" "the previous release is what got installed" "tailcoop - $PREV_VER-" -- "opkg list-installed | grep '^tailcoop - '"
+		ctr "$c" "sed -i 's|http://tc-rel-prev/|http://$HTTP/|' /etc/opkg/customfeeds.conf"
+		expect_in "$c" "opkg update sees this release" "Signature check passed" -- 'opkg update'
+		# The line begins with `opkg update`, which also asks the official feeds for their lists: one
+		# that does not download just then makes it end with "Collected errors", and the line stops
+		# there (`&&`), as it does on a router. The install documents say to run it again: the lists
+		# that did download are kept, so every run gets further. Anything else than a list that did
+		# not download is a verdict.
+		n=0
+		while :; do
+			out=$(ctr "$c" "$OPKG_UPG")
+			if printf '%s\n' "$out" | grep -qF "Upgrading tailcoop on root from $PREV_VER-"; then
+				echo "ok: the documented opkg line brings this release"
+				break
+			fi
+			n=$((n + 1))
+			if [ "$n" -ge 8 ] || ! printf '%s\n' "$out" | grep -q "Failed to download"; then
+				fail "the documented opkg line brings this release: expected 'Upgrading tailcoop on root from $PREV_VER-' in: $(printf '%s' "$out" | tail -c 700)"
+			fi
+			echo "note: an official list did not download in the documented line (attempt $n), running it again"
+			sleep 5
+		done
+		expect_in "$c" "and the client is this release" "tailcoop - $VERSION-" -- 'opkg list-installed | grep tailcoop'
+		installed_ok "$c" "$SHA"
+	done
+fi
 
 echo
 echo "ALL REPOSITORY CHECKS PASSED"
