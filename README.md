@@ -120,6 +120,12 @@ on an ASUS RT-AX58U with 512 MB:
 On OpenWrt the package does what `0.1.3` did; it is published so that every platform is on the
 same version.
 
+`v0.1.5` is the source of the packages `0.1.5-r1`. The e-mail with the sign-in code follows the
+language of the page that asked for it: English on a router page in English, Chinese on every other
+page. The exit that was named only "US" is named after its city now, "US · Boston". The service was
+updated at the same time: it sends the English error messages and the English names of the exits
+itself, and the browser sign-in page of the account device code is in the language of the browser.
+
 ## Security
 
 The client holds nothing but the user's own credentials: a session token, a WireGuard key it

@@ -165,6 +165,15 @@ On OpenWrt the package does what `0.1.3` did; it is published so that every plat
 same version. With `0.1.3` installed: `apk update && apk upgrade` (23.05, 24.10: `opkg update
 && opkg upgrade`).
 
+Version `0.1.5` (2026-12-17) makes two things right. The e-mail with the sign-in code follows the
+language of the page that asked for it: a router page in English gets the e-mail in English, any
+other page gets it in Chinese (the command line and the router's own web console keep Chinese). And
+the exit that was named only "US" is named after its city now, "US · Boston", because its machine is
+in Boston. The service was updated at the same time: since then it sends the English error messages
+and the English names of the exits itself, and the browser sign-in page of the account device code
+is in the language of the browser. With `0.1.4` installed: `apk update && apk upgrade` (23.05,
+24.10: `opkg update && opkg upgrade`).
+
 That is for an installation made from the repository, as the steps above do it. An installation
 made from downloaded package files (`apk add ./file.apk`) is pinned by apk to those files, and
 `upgrade` leaves it as it is; the `apk del ... && apk add ...` above moves it to the repository's
@@ -206,7 +215,7 @@ package of an architecture is exactly the file whose checksum `BUILD-INFO.txt` l
 
 The client in these packages is free software. Its source code is published at
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client):
-the tag `v<version>` there holds the source of that version (`v0.1.4` is the source of the
+the tag `v<version>` there holds the source of that version (`v0.1.5` is the source of the
 current packages), and the packages here were built and packaged with the scripts of that tag.
 (The tag `v0.1.0` of this repository keeps the first
 publication of `0.1.0`, made with an earlier revision of those scripts: its metadata names the

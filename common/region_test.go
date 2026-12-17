@@ -11,8 +11,8 @@ import "testing"
 func TestRegionNameForPrecedence(t *testing.T) {
 	over := map[string]string{"100.64.0.9": "新加坡"}
 	cases := []struct{ name, regionCode, exitRegion, exitNode, want string }{
-		{"用户偏好区域优先于服务端默认出口区域", "us", "hk", "100.64.0.9", "美国"},
-		{"服务端 exitRegion（区域码）次之", "", "us", "100.64.0.9", "美国"},
+		{"用户偏好区域优先于服务端默认出口区域", "us", "hk", "100.64.0.9", "美国·波士顿"},
+		{"服务端 exitRegion（区域码）次之", "", "us", "100.64.0.9", "美国·波士顿"},
 		{"regions.json 覆盖给旧服务端兜底", "", "", "100.64.0.9", "新加坡"},
 		{"内置表已清空：旧 .2 不再标香港", "", "", "100.64.0.2", "出口节点"},
 		{"现役 .5 同样不再猜地区", "", "", "100.64.0.5", "出口节点"},
@@ -33,7 +33,7 @@ func TestConfigRegionName(t *testing.T) {
 		t.Fatalf("nil config region = %q", got)
 	}
 	cfg := &Config{ExitNode: "100.64.0.5", ExitRegion: "us"}
-	if got := cfg.RegionName(nil); got != "美国" {
+	if got := cfg.RegionName(nil); got != "美国·波士顿" {
 		t.Fatalf("exitRegion us → %q", got)
 	}
 	cfg.RegionCode = "hk"

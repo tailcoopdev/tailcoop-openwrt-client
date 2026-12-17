@@ -98,9 +98,20 @@ func requestJSON(method, svc, path string, body any) ([]byte, error) {
 
 // ---- email code ----
 
+// mailLang is the language the service words the verification e-mail in: "en" when the page that asked
+// is English, "zh" for every other page. The command line and the built-in console name no language, so
+// they keep the Chinese mail. (The service decides the same way about the field: "en…" is English, the rest
+// and a missing field are Chinese.)
+func mailLang() string {
+	if uiLangIsEnglish() {
+		return "en"
+	}
+	return "zh"
+}
+
 func emailRequest(svc, email string) (int, error) {
 	raw, err := requestJSON(http.MethodPost, svc, "/vpn/login/email/request", map[string]string{
-		"email": email, "platform": plat.Name(),
+		"email": email, "platform": plat.Name(), "lang": mailLang(),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("%s：%w", tr("验证码发送失败", "Sending the code failed"), err)

@@ -34,8 +34,8 @@ func TestRegionLabelInFollowsTheLanguage(t *testing.T) {
 	if RegionLabelEN("phx") != "US · Phoenix" || RegionLabelEN("zzz") != "zzz" || RegionLabelEN("hk") != "Hong Kong" {
 		t.Errorf("RegionLabelEN: %q %q %q", RegionLabelEN("phx"), RegionLabelEN("zzz"), RegionLabelEN("hk"))
 	}
-	// The Chinese table is as it always was: the six codes, unknown ones as-is.
-	for code, want := range map[string]string{"hk": "香港", "sg": "新加坡", "us": "美国", "usw": "美国西部", "jp": "日本", "de": "德国", "phx": "phx", "zzz": "zzz"} {
+	// The Chinese table is as it always was, except us: its machine is in Boston, so its built-in name says so (0.1.5).
+	for code, want := range map[string]string{"hk": "香港", "sg": "新加坡", "us": "美国·波士顿", "usw": "美国西部", "jp": "日本", "de": "德国", "phx": "phx", "zzz": "zzz"} {
 		if got := RegionLabel(code); got != want {
 			t.Errorf("RegionLabel(%q) = %q, want %q", code, got, want)
 		}

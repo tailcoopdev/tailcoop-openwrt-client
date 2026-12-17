@@ -79,12 +79,14 @@ func (c *Config) RegionName(overrides map[string]string) string {
 // regionLabelsEN is the same table in English, plus production's four newer exits (2026-11).
 // The service's own display names come first (ExitEntry.Label / LabelEN, from /vpn/wg/regions);
 // these are only the fallback. An English page must not show a bare code such as "phx".
+// us names its city since 0.1.5 (2026-12-17): its machine is in Boston - the route ends on the
+// carrier's bos01 hop and four geolocation databases agree - so the bare "美国" / "US" is gone.
 var (
 	regionLabelsZH = map[string]string{
-		"hk": "香港", "sg": "新加坡", "us": "美国", "usw": "美国西部", "jp": "日本", "de": "德国",
+		"hk": "香港", "sg": "新加坡", "us": "美国·波士顿", "usw": "美国西部", "jp": "日本", "de": "德国",
 	}
 	regionLabelsEN = map[string]string{
-		"hk": "Hong Kong", "sg": "Singapore", "us": "US", "usw": "US West", "jp": "Japan", "de": "Germany",
+		"hk": "Hong Kong", "sg": "Singapore", "us": "US · Boston", "usw": "US West", "jp": "Japan", "de": "Germany",
 		"phx": "US · Phoenix", "sjc": "US · San Jose", "fra": "Germany · Frankfurt", "ams": "Netherlands · Amsterdam",
 	}
 )
