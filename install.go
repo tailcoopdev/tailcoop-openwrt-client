@@ -16,6 +16,7 @@ package main
 // Everything is idempotent and reversible with `tailcoop install --uninstall` (state is kept).
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"os"
@@ -31,8 +32,11 @@ const (
 	beginMarker   = "# >>> tailcoop >>>"
 	endMarker     = "# <<< tailcoop <<<"
 	daemonLogName = "daemon.log"
-	pidFile       = "/var/run/tailcoop/tunneld.pid"
 )
+
+// pidFile is where the launcher notes the daemon's pid (/var/run is a RAM disk: it starts
+// empty after a reboot). A variable only so that tests can point it somewhere else.
+var pidFile = "/var/run/tailcoop/tunneld.pid"
 
 // bootHook is where a firmware runs user startup scripts.
 type bootHook struct {
@@ -213,10 +217,9 @@ func runInstall(args []string) int {
 		return 1
 	}
 	dst := filepath.Join(installDir, "tailcoop")
-	if src, err := os.ReadFile(self); err == nil {
-		if err := os.WriteFile(dst+".new", src, 0o755); err == nil {
-			_ = os.Rename(dst+".new", dst)
-		}
+	if err := installBinary(self, dst); err != nil {
+		fmt.Fprintln(os.Stderr, "复制程序失败：", err)
+		return 1
 	}
 	if _, err := os.Stat(dst); err != nil {
 		fmt.Fprintln(os.Stderr, "复制程序失败：", err)
@@ -238,26 +241,73 @@ func runInstall(args []string) int {
 	return 0
 }
 
+// installBinary copies the running executable to dst, unless the same program is already installed
+// there as an executable. Rewriting it would be a 10 MB write to the router's flash on every
+// reinstall (a same-version reinstall included) and would leave a running daemon pointing at a
+// replaced file (/proc/<pid>/exe shows "deleted"), which then looks like a daemon left over from
+// an older version.
+func installBinary(self, dst string) error {
+	src, err := os.ReadFile(self)
+	if err != nil {
+		return err
+	}
+	if st, err := os.Stat(dst); err == nil && st.Mode()&0o111 != 0 {
+		if old, err := os.ReadFile(dst); err == nil && bytes.Equal(old, src) {
+			return nil
+		}
+	}
+	if err := os.WriteFile(dst+".new", src, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(dst+".new", dst)
+}
+
 // startScriptContent is the launcher. Without an argument (or `start`) it starts the daemon
-// unless it already runs; `stop` stops it (SIGTERM → routes/DNS/NAT torn down); `restart`
-// does both. Keenetic/Entware's init system calls it with start|stop.
+// unless the installed program already runs - a daemon still running a program that was
+// replaced since is stopped first; `stop` stops it (SIGTERM → routes/DNS/NAT torn down);
+// `restart` does both. Keenetic/Entware's init system calls it with start|stop.
 func startScriptContent() string {
 	return `#!/bin/sh
 # TailCoop tunnel daemon launcher (created by ` + "`tailcoop install`" + `).
-[ -x ` + installDir + `/tailcoop ] || exit 0
+BIN=` + installDir + `/tailcoop
+[ -x $BIN ] || exit 0
 PIDF=` + pidFile + `
 
-# stop_daemon sends SIGTERM to the daemon named by the pid file and waits until it is really gone:
-# its own teardown takes routes, DNS and NAT down, which takes a moment on a slow router. Without
-# the wait a restart saw the old daemon still answering, called it running and was left with none
+# daemon_pids names the running daemon. The pid file names one when it is right; every tailcoop
+# process whose command line says tunneld is one too. The pid file alone missed a daemon started
+# before the file existed (a router that has not been rebooted since an older launcher started
+# it), and it can name one that is gone: a launcher that wrote the pid of a daemon which died at
+# once. A pid whose command line can be read and says something else is not the daemon (a stale
+# pid file after pid wraparound); without /proc (FreeBSD) the pid file is taken at its word.
+# A pid may be named twice; callers do not mind.
+daemon_pids() {
+	for p in $(cat $PIDF 2>/dev/null); do
+		if [ -r /proc/$p/cmdline ]; then
+			grep -q tunneld /proc/$p/cmdline 2>/dev/null && echo $p
+		else
+			echo $p
+		fi
+	done
+	for p in $(pidof tailcoop 2>/dev/null); do
+		grep -q tunneld /proc/$p/cmdline 2>/dev/null && echo $p
+	done
+}
+
+# stop_daemon sends SIGTERM to the running daemon and waits until it is really gone: its own
+# teardown takes routes, DNS and NAT down, which takes a moment on a slow router. Without the
+# wait a restart saw the old daemon still answering, called it running and was left with none
 # once it had exited; and a new daemon's DNS override could land before the old one's restore.
 stop_daemon() {
-	[ -f $PIDF ] || return 0
-	p=$(cat $PIDF 2>/dev/null)
+	pids=$(daemon_pids)
 	rm -f $PIDF
-	[ -n "$p" ] && kill "$p" 2>/dev/null
+	for p in $pids; do kill "$p" 2>/dev/null; done
 	n=0
-	while [ $n -lt 40 ] && kill -0 "$p" 2>/dev/null && ! grep -q ") Z " /proc/$p/stat 2>/dev/null; do
+	while [ $n -lt 40 ]; do
+		alive=0
+		for p in $pids; do
+			kill -0 "$p" 2>/dev/null && ! grep -q ") Z " /proc/$p/stat 2>/dev/null && alive=1
+		done
+		[ "$alive" = 0 ] && break
 		usleep 250000 2>/dev/null || sleep 1
 		n=$((n + 1))
 	done
@@ -269,11 +319,42 @@ stop)
 restart)
 	stop_daemon ;;
 esac
-if [ -S /var/run/tailcoop/tunneld.sock ] && ` + installDir + `/tailcoop rpc version >/dev/null 2>&1; then
-	exit 0 # already running
-fi
+# Already running: a daemon whose program is the installed one, told by the process and not by
+# asking the daemon. The check used to be a tailcoop rpc version call: a second program next to
+# the daemon and the installer, and on a router with little memory that third one died without
+# a word - taken for "not running", a second daemon was started, died the same way, and its pid
+# stayed in the pid file. A daemon that runs a program replaced since (an upgrade renames the
+# new binary over the old one, so the link to the running one says "deleted") is from before
+# the upgrade: it is stopped and the installed one started. The pid file is set right along the
+# way when it is not (a daemon that runs without one, or behind a stale one).
+bin=$(readlink -f $BIN 2>/dev/null)
+[ -n "$bin" ] || bin=$BIN
+running=0
+for p in $(daemon_pids); do
+	if [ "$(readlink /proc/$p/exe 2>/dev/null)" = "$bin" ]; then
+		running=1
+		echo $p > $PIDF
+	fi
+done
+[ "$running" = 1 ] && exit 0
+stop_daemon
 mkdir -p /var/run/tailcoop
 (` + installDir + `/tailcoop tunneld >/dev/null 2>&1 & echo $! > $PIDF) # busybox: no nohup/setsid needed, the subshell returns at once
+# A daemon that dies at once (no memory left for a second program on a small router) must not
+# stay in the pid file as if it were running.
+pid=$(cat $PIDF 2>/dev/null)
+# one second: five times 200 ms where there is usleep (BusyBox), a single sleep elsewhere
+n=0
+usleep 1 2>/dev/null || n=4
+while [ -n "$pid" ] && [ $n -lt 5 ] && kill -0 "$pid" 2>/dev/null && ! grep -q ") Z " /proc/$pid/stat 2>/dev/null; do
+	usleep 200000 2>/dev/null || sleep 1
+	n=$((n + 1))
+done
+if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || grep -q ") Z " /proc/$pid/stat 2>/dev/null; then
+	rm -f $PIDF
+	echo "tailcoop: the daemon exited at once (out of memory?) / 守护进程启动后立即退出（内存不足？）" >&2
+	exit 1
+fi
 `
 }
 
@@ -387,10 +468,10 @@ func nvramSet(key, value string) error {
 	if _, err := exec.LookPath("nvram"); err != nil {
 		return fmt.Errorf("nvram 不可用，无法写入 %s", key)
 	}
-	if out, err := exec.Command("nvram", "set", key+"="+value).CombinedOutput(); err != nil {
+	if out, err := nvramCall(true, "set", key+"="+value); err != nil {
 		return fmt.Errorf("nvram set %s: %v: %s", key, err, out)
 	}
-	if out, err := exec.Command("nvram", "commit").CombinedOutput(); err != nil {
+	if out, err := nvramCall(true, "commit"); err != nil {
 		return fmt.Errorf("nvram commit: %v: %s", err, out)
 	}
 	return nil
@@ -479,30 +560,54 @@ func stripHook(s string) string {
 	return s[:i] + s[j:]
 }
 
-// stopDaemonByPid stops a daemon started by start.sh (pid file), falling back to pidof.
-// The daemon tears down routes/DNS/NAT on SIGTERM.
-func stopDaemonByPid() {
-	var pids []string
-	if b, err := os.ReadFile(pidFile); err == nil {
-		pids = strings.Fields(string(b))
-		_ = os.Remove(pidFile)
+// unionPids puts the pids of the lists behind each other without duplicates, in order.
+func unionPids(lists ...[]string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, l := range lists {
+		for _, p := range l {
+			if p != "" && !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
 	}
-	if len(pids) == 0 {
-		pids = pidsOf("tailcoop")
+	return out
+}
+
+// stopDaemonByPid stops the daemon wherever it is found: the pid file names it, and so does a
+// search by name - a daemon started before the pid file existed, or one the pid file no longer
+// names. The 0.1.3 client looked by name only when the pid file was empty, so with a stale one
+// (the launcher had written the pid of a daemon that died at once) its uninstall removed the
+// program with the daemon still running. The daemon tears down routes/DNS/NAT on SIGTERM.
+func stopDaemonByPid() {
+	var filed []string
+	if b, err := os.ReadFile(pidFile); err == nil {
+		filed = strings.Fields(string(b))
+	}
+	_ = os.Remove(pidFile)
+	fromFile := map[string]bool{}
+	for _, p := range filed {
+		fromFile[p] = true
 	}
 	self := strconv.Itoa(os.Getpid())
-	for _, p := range pids {
-		if p == self || !isDaemonPid(p) {
-			continue // never SIGTERM the CLI itself or a non-daemon tailcoop process
+	var stopped []string
+	for _, p := range unionPids(filed, pidsOf("tailcoop")) {
+		// Never SIGTERM the CLI itself or a non-daemon tailcoop process. A pid found by name has
+		// to prove by its command line that it is the daemon; one from the pid file is believed
+		// when its command line cannot be read (no /proc, or the process is gone and kill fails).
+		if p == self || !(isDaemonByCmdline(p) || fromFile[p] && isDaemonPid(p)) {
+			continue
 		}
 		_ = exec.Command("kill", p).Run()
+		stopped = append(stopped, p)
 	}
-	if len(pids) > 0 {
+	if len(stopped) > 0 {
 		// Wait until they are really gone (bounded): what follows - a reinstall, the removal of
 		// the package files, the teardown of what a dead daemon left - must not run beside a
 		// daemon that is still taking its routes and resolver down.
 		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) && anyProcessAlive(pids, self) {
+		for time.Now().Before(deadline) && anyProcessAlive(stopped, self) {
 			time.Sleep(200 * time.Millisecond)
 		}
 	}
@@ -544,6 +649,32 @@ func procState(pid int) (string, bool) {
 // isDaemonPid reports whether pid belongs to a `tailcoop tunneld` process (best effort: an
 // unreadable cmdline counts as yes so a stopped daemon is not left behind).
 func isDaemonPid(pid string) bool { return isDaemonPidIn("/proc", pid) }
+
+// isDaemonByCmdline reports whether pid is a `tailcoop tunneld` process: tunneld has to be a
+// word of its command line (/proc on Linux, ps elsewhere). For a pid that came from a search by
+// name that is the proof; without it a short-lived CLI called tailcoop would be taken for the
+// daemon.
+func isDaemonByCmdline(pid string) bool {
+	var words []string
+	if b, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline")); err == nil {
+		words = strings.Split(string(b), "\x00")
+	} else if out, err := exec.Command("ps", "-o", "args=", "-p", pid).Output(); err == nil {
+		words = strings.Fields(string(out)) // FreeBSD, macOS: no /proc
+	} else {
+		return false
+	}
+	return daemonCommandLine(words)
+}
+
+// daemonCommandLine says whether a command line is the daemon's: tunneld is one word of it.
+func daemonCommandLine(words []string) bool {
+	for _, w := range words {
+		if w == "tunneld" {
+			return true
+		}
+	}
+	return false
+}
 
 func isDaemonPidIn(procRoot, pid string) bool {
 	b, err := os.ReadFile(filepath.Join(procRoot, pid, "cmdline"))

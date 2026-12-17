@@ -347,7 +347,7 @@ func plainTGZ(entries []fileEntry, out string) error {
 }
 
 // kspDescription is the one-line text the koolcenter software center lists under the plugin.
-const kspDescription = "路由器VPN客户端：一键连接、切换出口、查看流量与套餐"
+const kspDescription = "路由器VPN客户端：页面内登录、一键连接、切换出口、流量与套餐、激活码兑换"
 
 // buildKSP packs a koolcenter (ASUSWrt-Merlin 388 软件中心) offline-install package. The
 // firmware's installer untars the archive under /tmp, insists on install.sh, webs/Module_<name>.asp

@@ -102,6 +102,24 @@ is set to throughout - the names of the exits and the plans, the error messages 
 recent happenings in that language (the "Recent log" block of the daemon's raw output became
 "Recent events"); the terms-of-service row of the sign-in card renders as three links again.
 
+`v0.1.4` is the source of the packages `0.1.4-r1`. It corrects three faults of the client on the
+routers that have no package manager and install it with `tailcoop install` (ASUSWrt-Merlin,
+DD-WRT, Padavan, FreshTomato, Keenetic, VyOS, OPNsense and other Linux boxes); they were measured
+on an ASUS RT-AX58U with 512 MB:
+
+- A command could wait forever for `nvram`, the firmware's settings store, when that did not
+  answer - and with it whatever had started the command and was waiting for it. Every call of
+  `nvram` is bounded now.
+- An uninstall, and a stop, could leave the daemon running when its pid file was out of date: the
+  program was gone and the tunnel's console still answered. The daemon is now also found by name.
+- Installing the same version again could start a second daemon, which died at once for lack of
+  memory and left its pid behind as if it were running. The launcher now tells from the process
+  itself whether the installed program runs; it neither rewrites the program nor interrupts the
+  daemon, and after an upgrade it replaces a daemon that still runs the old program.
+
+On OpenWrt the package does what `0.1.3` did; it is published so that every platform is on the
+same version.
+
 ## Security
 
 The client holds nothing but the user's own credentials: a session token, a WireGuard key it

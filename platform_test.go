@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDetectPlatform(t *testing.T) {
@@ -336,10 +337,75 @@ func TestFirmwareLayouts(t *testing.T) {
 	}
 }
 
+// 安装程序文件：内容相同就不重写（同版本重装不往闪存里再写 10 MB，运行中的进程也不会指向被替换的文件）；
+// 内容不同、或原来的文件不可执行，才替换。
+func TestInstallBinary(t *testing.T) {
+	dir := t.TempDir()
+	self, dst := filepath.Join(dir, "self"), filepath.Join(dir, "tailcoop")
+	if err := os.WriteFile(self, []byte("program-v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := installBinary(self, dst); err != nil {
+		t.Fatalf("first install: %v", err)
+	}
+	st, _ := os.Stat(dst)
+	if got, _ := os.ReadFile(dst); string(got) != "program-v1" || st.Mode().Perm() != 0o755 {
+		t.Fatalf("installed = %q mode %v", got, st.Mode().Perm())
+	}
+	old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(dst, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := installBinary(self, dst); err != nil {
+		t.Fatalf("same program: %v", err)
+	}
+	if st, _ := os.Stat(dst); !st.ModTime().Equal(old) {
+		t.Errorf("same program must not be rewritten: mtime = %v", st.ModTime())
+	}
+	if _, err := os.Stat(dst + ".new"); !os.IsNotExist(err) {
+		t.Errorf("leftover %s.new", dst)
+	}
+	if err := os.WriteFile(self, []byte("program-v2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := installBinary(self, dst); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "program-v2" {
+		t.Errorf("upgrade not applied: %q", got)
+	}
+	// 内容相同但丢了可执行位：照样重装（否则启动脚本的 -x 检查过不去）
+	if err := os.Chmod(dst, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := installBinary(self, dst); err != nil {
+		t.Fatalf("restore exec bit: %v", err)
+	}
+	if st, _ := os.Stat(dst); st.Mode().Perm() != 0o755 {
+		t.Errorf("exec bit not restored: %v", st.Mode().Perm())
+	}
+}
+
 func TestStartScriptContentGuardsDoubleStart(t *testing.T) {
-	s := startScriptContent()
-	for _, want := range []string{"rpc version", "tunneld.sock", pidFile, installDir + "/tailcoop tunneld", "stop)", "restart)"} {
-		if !strings.Contains(s, want) {
+	code := scriptCode(startScriptContent())
+	// stop_daemon must also find a daemon that left no pid file (one started by an older
+	// launcher): by name, keeping only the process whose command line says tunneld.
+	for _, want := range []string{pidFile, installDir + "/tailcoop tunneld", "stop)", "restart)",
+		"$(pidof tailcoop 2>/dev/null)", "grep -q tunneld /proc/$p/cmdline"} {
+		if !strings.Contains(code, want) {
+			t.Errorf("start script missing %q", want)
+		}
+	}
+	// Whether the daemon runs is read off the process, never asked from it: `tailcoop rpc version`
+	// was a second program next to the daemon and the installer, and on a router with little
+	// memory that third one died without a word.
+	if strings.Contains(code, "rpc version") {
+		t.Error("the start script must not run a second program to ask whether the daemon runs")
+	}
+	// A daemon still running a program that was replaced since is stopped: the link to its
+	// program then no longer names the installed file.
+	for _, want := range []string{"readlink -f $BIN", "readlink /proc/$p/exe"} {
+		if !strings.Contains(code, want) {
 			t.Errorf("start script missing %q", want)
 		}
 	}

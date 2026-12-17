@@ -134,6 +134,12 @@ opkg update && opkg install --force-reinstall tailcoop luci-app-tailcoop luci-i1
 端的下一个版本下发；路由器拿到之前，页面显示它内置的已知出口英文名。已经装了 `0.1.2` 的：`apk
 update && apk upgrade`（23.05、24.10：`opkg update && opkg upgrade`）。
 
+`0.1.4`（2026-12-17）修正三处问题，都在没有包管理器、用 `tailcoop install` 安装客户端的那类路由器上
+（ASUSWrt-Merlin 等，客户端的 README 有清单）：那里一条命令可能一直等固件的 `nvram` 而不返回；卸载
+后守护进程可能还在运行；重装同一版本可能又拉起一个守护进程。OpenWrt 上这个包做的事和 `0.1.3` 一样，
+发布它是为了让各个平台都在同一个版本上。已经装了 `0.1.3` 的：`apk update && apk upgrade`
+（23.05、24.10：`opkg update && opkg upgrade`）。
+
 这说的是按上面的步骤从软件源安装的实例。用下载下来的包文件安装的实例（`apk add ./文件.apk`）被 apk
 钉在那几个文件上，`upgrade` 不会动它；用上面替换安装的 `apk del … && apk add …` 就换成软件源的版本，
 `/etc/tailcoop` 同样保留。
@@ -171,7 +177,7 @@ LICENSE                 客户端的许可证（GNU 通用公共许可证第 2 �
 
 包里的客户端是自由软件，源码发布在
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client)：
-各版本的源码即其中的同名标签（当前包对应 `v0.1.3`），这里的包就是用该标签的脚本由这份源码构建、打包的。
+各版本的源码即其中的同名标签（当前包对应 `v0.1.4`），这里的包就是用该标签的脚本由这份源码构建、打包的。
 （本仓库的标签 `v0.1.0` 保留的是 0.1.0 的首次发布，当时用的是这些脚本的较早版本：包的元数据
 里是旧的维护者和一个已不存在的仓库地址。）
 

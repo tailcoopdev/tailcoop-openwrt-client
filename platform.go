@@ -26,10 +26,13 @@ package main
 // through this interface so the daemon/CLI/rpc code stays shared.
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 type platform interface {
@@ -78,7 +81,7 @@ func tomatoScriptSlots() bool {
 	if _, err := exec.LookPath("nvram"); err != nil {
 		return false
 	}
-	out, err := exec.Command("nvram", "show").Output()
+	out, err := nvramCall(false, "show")
 	if err != nil {
 		return false
 	}
@@ -97,11 +100,34 @@ func nvramGet(key string) string {
 	if _, err := exec.LookPath("nvram"); err != nil {
 		return ""
 	}
-	b, err := exec.Command("nvram", "get", key).Output()
+	b, err := nvramCall(false, "get", key)
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// nvramLimit bounds every call of nvram. The program runs `nvram show` once at start (it tells
+// FreshTomato from Merlin), and on the test router that call got no answer once: the process
+// never returned, and neither did any `tailcoop rpc` after it - each holding the software center
+// plugin's script lock - until the next reboot. Past the limit nvram is killed and the call
+// counts as failed.
+var nvramLimit = 5 * time.Second
+
+// nvramCall runs nvram with args and returns its output (stdout, or stdout and stderr together).
+// nvram gets a process group of its own: at the limit the whole group is killed, so whatever it
+// started goes with it instead of staying behind.
+func nvramCall(combined bool, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), nvramLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "nvram", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	if combined {
+		return cmd.CombinedOutput()
+	}
+	return cmd.Output()
 }
 
 func detectPlatformWith(override string, exists func(string) bool, lookPath func(string) (string, error), nvram func(string) string, tomatoSlots func() bool) platform {

@@ -157,6 +157,14 @@ service's own error messages in English, are sent by the next version of the ser
 router has them the page shows the English names it has built in for the known exits. With
 `0.1.2` installed: `apk update && apk upgrade` (23.05, 24.10: `opkg update && opkg upgrade`).
 
+Version `0.1.4` (2026-12-17) corrects three faults on the routers that have no package manager
+and install the client with `tailcoop install` instead (ASUSWrt-Merlin and the like; the client's
+README lists them): there a command could wait forever for the firmware's `nvram`, an uninstall
+could leave the daemon running, and installing the same version again could start a second daemon.
+On OpenWrt the package does what `0.1.3` did; it is published so that every platform is on the
+same version. With `0.1.3` installed: `apk update && apk upgrade` (23.05, 24.10: `opkg update
+&& opkg upgrade`).
+
 That is for an installation made from the repository, as the steps above do it. An installation
 made from downloaded package files (`apk add ./file.apk`) is pinned by apk to those files, and
 `upgrade` leaves it as it is; the `apk del ... && apk add ...` above moves it to the repository's
@@ -198,7 +206,7 @@ package of an architecture is exactly the file whose checksum `BUILD-INFO.txt` l
 
 The client in these packages is free software. Its source code is published at
 [tailcoopdev/tailcoop-openwrt-client](https://github.com/tailcoopdev/tailcoop-openwrt-client):
-the tag `v<version>` there holds the source of that version (`v0.1.3` is the source of the
+the tag `v<version>` there holds the source of that version (`v0.1.4` is the source of the
 current packages), and the packages here were built and packaged with the scripts of that tag.
 (The tag `v0.1.0` of this repository keeps the first
 publication of `0.1.0`, made with an earlier revision of those scripts: its metadata names the
